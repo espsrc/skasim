@@ -605,6 +605,130 @@ def test_load_sky_from_json_scales_intensity():
     assert sky_after.sources[0, 2] == pytest.approx(sky_before.sources[0, 2] * 3.0)
 
 
+def _polarized_sources(n=2):
+    """Full-form source rows (ra, dec, I, Q, U, V, ...) with non-zero Q/U/V."""
+    from skasim.sky import Source
+
+    return np.array(
+        [
+            Source(
+                150.0 * u.deg,
+                2.0 * u.deg,
+                (1.0 + i) * u.Jy,
+                Q=0.1 * u.Jy,
+                U=-0.2 * u.Jy,
+                V=0.05 * u.Jy,
+                ref_freq=1.4e9 * u.Hz,
+                spec_index=-0.7,
+            ).to_sky_model()
+            for i in range(n)
+        ],
+        dtype=float,
+    )
+
+
+def _assert_stokes_scaled(actual, original, factor):
+    """Columns 2-5 (I, Q, U, V) are scaled; every other column is unchanged."""
+    actual = np.asarray(actual, dtype=float)
+    np.testing.assert_allclose(actual[:, 2:6], original[:, 2:6] * factor)
+    np.testing.assert_allclose(actual[:, :2], original[:, :2])
+    np.testing.assert_allclose(actual[:, 6:], original[:, 6:])
+
+
+def test_load_sky_from_json_scales_all_stokes():
+    """flux_scale multiplies I, Q, U and V, preserving fractional polarization."""
+    src = {**_single_source_json(), "Q": 0.1, "U": -0.2, "V": 0.05}
+    with patch("builtins.open", mock_open(read_data=json.dumps([src]))):
+        before = np.asarray(_load_sky_from_file("catalog.json").sources, dtype=float)
+    with patch("builtins.open", mock_open(read_data=json.dumps([src]))):
+        after = _load_sky_from_file("catalog.json", flux_scale=3.0)
+
+    _assert_stokes_scaled(after.sources, before, 3.0)
+
+
+@pytest.mark.parametrize("backing", ["numpy", "xarray", "dask"])
+def test_apply_flux_scale_handles_karabo_source_arrays(backing):
+    """Scaling works on NumPy and on (dask-backed) xarray sources, as Karabo uses."""
+    from skasim.pipeline import _apply_flux_scale
+
+    original = _polarized_sources()
+    sources = original.copy()
+    if backing != "numpy":
+        xr = pytest.importorskip("xarray")
+        sources = xr.DataArray(sources)
+        if backing == "dask":
+            pytest.importorskip("dask")
+            sources = sources.chunk({"dim_0": 1})
+    sky = SkyModel()
+    sky.sources = sources
+
+    _apply_flux_scale(sky, 2.5)
+
+    _assert_stokes_scaled(sky.sources, original, 2.5)
+
+
+def test_load_sky_from_fits_scales_karabo_path(monkeypatch):
+    """FITS tables read through Karabo (all columns have TUNIT) are scaled too."""
+    import skasim.pipeline as pipeline
+
+    original = _polarized_sources()
+
+    class _FakeLoader:
+        def __init__(self, **kwargs):
+            pass
+
+        def load(self):
+            sky = SkyModel()
+            sky.sources = original.copy()
+            return sky
+
+    monkeypatch.setattr(pipeline, "FitsCatalogLoader", _FakeLoader)
+
+    sky = _load_sky_from_file("catalog.fits", flux_scale=2.0)
+
+    _assert_stokes_scaled(sky.sources, original, 2.0)
+
+
+def test_load_sky_from_pickle_is_scaled(tmp_path):
+    """Pickled sky models are scaled too."""
+    import pickle
+
+    original = _polarized_sources()
+    sky = SkyModel()
+    sky.sources = original.copy()
+    path = tmp_path / "sky.pkl"
+    path.write_bytes(pickle.dumps(sky))
+
+    loaded = _load_sky_from_file(str(path), flux_scale=0.5)
+
+    _assert_stokes_scaled(loaded.sources, original, 0.5)
+
+
+def test_build_sky_model_scales_catalog_and_records_flux_scale(tmp_path, monkeypatch):
+    """Built-in catalogues honour flux_scale and the factor is recorded."""
+    import skasim.pipeline as pipeline
+
+    original = _polarized_sources()
+
+    def _fake_catalog(catalog):
+        sky = SkyModel()
+        sky.sources = original.copy()
+        return sky, catalog
+
+    monkeypatch.setattr(pipeline, "_load_sky_from_catalog", _fake_catalog)
+    config = SimConfig(
+        models=[{"type": "component_sky_model", "catalog": "GLEAM", "flux_scale": 4.0}]
+    )
+    ctx = _make_ctx(tmp_path, config)
+
+    sky, _ = build_sky_model(ctx, fov=1.0 * u.deg)
+
+    _assert_stokes_scaled(sky.sources, original, 4.0)
+    details = ctx.manifest.milestones[-1].details
+    assert details["flux_scale"] == pytest.approx(4.0)
+    assert details["flux_max_jy"] == pytest.approx(original[:, 2].max() * 4.0)
+
+
 def test_load_sky_from_json_assigns_ref_freq_when_zero():
     """If JSON source has ref_freq == 0, the loader assigns observing frequency."""
     src = _single_source_json()

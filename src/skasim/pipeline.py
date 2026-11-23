@@ -459,7 +459,39 @@ def _load_sky_from_file(
     flux_scale: float = 1.0,
     frequency: Optional[u.Quantity] = None,
 ) -> SkyModel:
-    """Load SkyModel from pickle, fits, json, or karabo.mod."""
+    """Load SkyModel from pickle, fits, json, or karabo.mod, scaled by ``flux_scale``."""
+    sky_model = _read_sky_file(fpath, column_mapping, frequency)
+    _apply_flux_scale(sky_model, flux_scale)
+    return sky_model
+
+
+# Stokes I, Q, U, V columns of a Karabo source array (after ra, dec)
+_STOKES_COLUMNS = slice(2, 6)
+
+
+def _apply_flux_scale(sky_model: SkyModel, flux_scale: float) -> None:
+    """Multiply Stokes I, Q, U and V of every source in place by ``flux_scale``.
+
+    Scaling all four keeps each source's fractional polarization. Karabo
+    stores sources as a (possibly dask-backed) xarray.DataArray, which takes
+    the same in-place slice assignment as a NumPy array.
+    """
+    if flux_scale == 1.0:
+        return
+    sources = getattr(sky_model, "sources", None)
+    if sources is None or len(sources) == 0:
+        return
+    scaled = np.asarray(sources[:, _STOKES_COLUMNS], dtype=float) * flux_scale
+    sources[:, _STOKES_COLUMNS] = scaled
+    logger.info(f"Scaled Stokes I, Q, U, V of the sky model by {flux_scale:g}")
+
+
+def _read_sky_file(
+    fpath: str,
+    column_mapping: str,
+    frequency: Optional[u.Quantity],
+) -> SkyModel:
+    """Read an unscaled SkyModel from pickle, fits, json, or karabo.mod."""
     ext = os.path.splitext(fpath)[-1].lower()
 
     # pickle / karabo model
@@ -481,8 +513,6 @@ def _load_sky_from_file(
         sources: List[Source] = []
         for item in data:
             src = Source.from_json(item)
-            if flux_scale != 1.0:
-                src.I *= flux_scale
             if src.ref_freq == 0:
                 hz = frequency.to(u.Hz).value if frequency is not None else 0
                 src.ref_freq = hz * u.Hz
@@ -498,7 +528,7 @@ def _load_sky_from_file(
 
     # fits table or image
     if ext in (".fits", ".fit"):
-        return _load_sky_from_fits(fpath, column_mapping, flux_scale, frequency)
+        return _load_sky_from_fits(fpath, column_mapping, frequency)
 
     raise ValueError(f"Unsupported sky-file extension: {ext}")
 
@@ -506,14 +536,12 @@ def _load_sky_from_file(
 def _load_sky_from_fits(
     fpath: str,
     column_mapping: str,
-    flux_scale: float,
     frequency: Optional[u.Quantity],
 ) -> SkyModel:
     """try Karabo's get_sky_model_from_fits; fallback to our own loader when columns lack TUNIT."""
     loader = FitsCatalogLoader(
         fpath=fpath,
         column_mapping=column_mapping,
-        scale_I=flux_scale,
         ref_freq_hz=None,
         frequency=frequency,
     )
@@ -615,6 +643,7 @@ def build_sky_model(
         else:
             assert entry.catalog is not None
             sky_model, component_format = _load_sky_from_catalog(entry.catalog)
+            _apply_flux_scale(sky_model, entry.flux_scale)
         center = sky_model.get_center()
         n_srcs = len(sky_model.sources) if hasattr(sky_model, "sources") else None
         sky_details = {
@@ -622,6 +651,7 @@ def build_sky_model(
             "format": component_format,
             "n_sources": n_srcs,
             "model_entries": len(config.models),
+            "flux_scale": entry.flux_scale,
         }
         sky_details.update(_sky_flux_details(sky_model))
         ctx.add_milestone("sky_model_loaded", "completed", details=sky_details)
@@ -662,6 +692,7 @@ def build_sky_model(
             "path": str(ctx.sky_file_resolved),
             "format": config.sky_format,
             "n_sources": n_srcs,
+            "flux_scale": config.flux_scale,
         }
         sky_details.update(_sky_flux_details(sky_model))
         ctx.add_milestone("sky_model_loaded", "completed", details=sky_details)
@@ -675,9 +706,14 @@ def build_sky_model(
     # 2) built-in catalog (legacy path)
     if config.catalog is not None:
         sky_model, fmt = _load_sky_from_catalog(config.catalog)
+        _apply_flux_scale(sky_model, config.flux_scale)
         center = sky_model.get_center()
         n_srcs = len(sky_model.sources) if hasattr(sky_model, "sources") else None
-        sky_details = {"format": fmt, "n_sources": n_srcs}
+        sky_details = {
+            "format": fmt,
+            "n_sources": n_srcs,
+            "flux_scale": config.flux_scale,
+        }
         sky_details.update(_sky_flux_details(sky_model))
         ctx.add_milestone("sky_model_loaded", "completed", details=sky_details)
         return sky_model, center

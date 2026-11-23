@@ -304,7 +304,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         "--flux-scale",
         type=float,
         default=1.0,
-        help="Scale file-backed Stokes I flux density",
+        help="Scale Stokes I, Q, U and V of the --model or --catalog sky model",
     )
     advanced.add_argument(
         "--column-mapping",
@@ -530,6 +530,7 @@ def main(argv: Optional[List[str]] = None) -> None:
             {
                 "type": "component_sky_model",
                 "catalog": args.catalog,
+                "flux_scale": args.flux_scale,
             }
         )
     continuum_fields = (

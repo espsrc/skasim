@@ -163,7 +163,9 @@ Point-source / Gaussian component catalogs. Exactly one of ``path`` or
 - ``column_mapping`` (str): Comma-separated FITS column indices for
   ``id,ra,dec,I,Q,U,V,spec_index,ref_freq,rm,major,minor,pa``.
   Default: ``"0,1,2,3,4,5,6,7,8,9,10,11,12"``.
-- ``flux_scale`` (float): Global multiplier applied to Stokes I fluxes.
+- ``flux_scale`` (float): Multiplier applied to Stokes I, Q, U and V of every
+  source (file or built-in catalogue), so fractional polarization is preserved.
+  The factor is recorded in the ``sky_model_loaded`` milestone.
 
 Example (JSON config):
 

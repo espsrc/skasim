@@ -227,6 +227,17 @@ def test_fits_image_alone_reaches_config_with_deprecation_warning(
     assert captured[0].models == []
 
 
+def test_flux_scale_reaches_catalog_model_entry(monkeypatch):
+    """--flux-scale applies to a built-in catalogue, not only to --model files."""
+    captured = []
+    monkeypatch.setattr(skasim.pipeline, "run", lambda config: captured.append(config))
+
+    cli.main(["--catalog", "GLEAM", "--flux-scale", "2.0"])
+
+    assert captured[0].models[0].catalog == "GLEAM"
+    assert captured[0].models[0].flux_scale == 2.0
+
+
 def test_generated_source_stokes_flags(monkeypatch):
     """--stokes-q/u/v define generated source polarization values."""
     captured = []
