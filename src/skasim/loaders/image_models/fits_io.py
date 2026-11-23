@@ -30,6 +30,7 @@ from ...primary_beam import (
     angular_separation_deg,
     pixel_to_icrs_deg,
 )
+from ...utils import frequency_unit_to_hz
 
 # suppress fits formatting fixes
 warnings.simplefilter("ignore", category=FITSFixedWarning)
@@ -497,11 +498,8 @@ def _freq_axis_centres(
     crpix = float(header.get(f"CRPIX{axis}", 1.0))
     crval = float(header[f"CRVAL{axis}"])
     cdelt = float(header[f"CDELT{axis}"])
-    cunit = str(header.get(f"CUNIT{axis}") or "").strip().lower()
-    if cunit == "mhz":
-        crval *= 1e6
-        cdelt *= 1e6
-    return crval + (np.arange(n_channels) - (crpix - 1.0)) * cdelt
+    scale = frequency_unit_to_hz(header.get(f"CUNIT{axis}"))
+    return (crval + (np.arange(n_channels) - (crpix - 1.0)) * cdelt) * scale
 
 
 def _reorder_cube_axes(data: np.ndarray, header: fits.Header) -> np.ndarray:
@@ -587,9 +585,14 @@ def validate_spectral_cube(
 
     n_channels = info.n_channels
     channel_width_hz = info.channel_width_hz
-    cube_center_hz = info.start_frequency_hz + (n_channels - 1) * channel_width_hz / 2.0
-    cube_min_hz = cube_center_hz - n_channels * channel_width_hz / 2.0
-    cube_max_hz = cube_center_hz + n_channels * channel_width_hz / 2.0
+    # a descending FREQ axis has a negative width; take the edges from the
+    # lowest and highest channel centres
+    first_hz = info.start_frequency_hz
+    last_hz = first_hz + (n_channels - 1) * channel_width_hz
+    cube_center_hz = (first_hz + last_hz) / 2.0
+    half_width_hz = abs(channel_width_hz) / 2.0
+    cube_min_hz = min(first_hz, last_hz) - half_width_hz
+    cube_max_hz = max(first_hz, last_hz) + half_width_hz
 
     edge_tol_hz = 0.01 * obs_bw_hz
     if cube_min_hz < obs_min_hz - edge_tol_hz or cube_max_hz > obs_max_hz + edge_tol_hz:

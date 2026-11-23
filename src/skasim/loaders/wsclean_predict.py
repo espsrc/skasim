@@ -24,6 +24,7 @@ from loguru import logger
 
 from ..config import ImgConfig
 from ..primary_beam import angular_separation_deg, pixel_to_icrs_deg
+from ..utils import frequency_unit_to_hz
 
 if TYPE_CHECKING:
     from astropy.coordinates import SkyCoord
@@ -74,10 +75,9 @@ def write_per_channel_model_fits(
 
     crval = float(header_template[crval_key])  # type: ignore[arg-type]
     cdelt = float(header_template[cdelt_key])  # type: ignore[arg-type]
-    cunit = str(header_template.get(cunit_key) or "").strip().lower()
-    if cunit == "mhz":
-        crval *= 1e6
-        cdelt *= 1e6
+    scale = frequency_unit_to_hz(header_template.get(cunit_key))
+    crval *= scale
+    cdelt *= scale
 
     out_paths: list[Path] = []
     for i in range(n_freq):
@@ -875,10 +875,8 @@ def _channel_frequencies_hz(header: fits.Header, freq_axis: int, n: int) -> np.n
     crpix = float(header.get(f"CRPIX{freq_axis}", 1.0))
     crval = float(header[f"CRVAL{freq_axis}"])
     cdelt = float(header[f"CDELT{freq_axis}"])
-    if str(header.get(f"CUNIT{freq_axis}") or "").strip().lower() == "mhz":
-        crval *= 1e6
-        cdelt *= 1e6
-    return crval + (np.arange(n) - (crpix - 1.0)) * cdelt
+    scale = frequency_unit_to_hz(header.get(f"CUNIT{freq_axis}"))
+    return (crval + (np.arange(n) - (crpix - 1.0)) * cdelt) * scale
 
 
 def inject_spectral_cube_with_wsclean_predict(

@@ -72,6 +72,24 @@ def test_write_per_channel_model_fits_creates_wsclean_named_planes(tmp_path):
             assert hdul[0].header["BUNIT"] == "Jy/pixel"
 
 
+def test_write_per_channel_model_fits_converts_ghz_axis_to_hz(tmp_path):
+    """A GHz cube gets per-channel frequencies in Hz, not GHz values labelled Hz."""
+    n_channels, pixels = 3, 8
+    cube_data = np.ones((n_channels, pixels, pixels), dtype=np.float32)
+    header = _build_spectral_header(n_channels=n_channels, pixels=pixels)
+    header["CRVAL3"] = 0.65
+    header["CDELT3"] = 0.0125
+    header["CUNIT3"] = "GHz"
+
+    paths = write_per_channel_model_fits(cube_data, header, tmp_path, "g", freq_axis=3)
+
+    for i, path in enumerate(paths):
+        channel_header = fits.getheader(path)
+        assert channel_header["CRVAL3"] == pytest.approx(650e6 + i * 12.5e6)
+        assert channel_header["CDELT3"] == pytest.approx(12.5e6)
+        assert channel_header["CUNIT3"] == "Hz"
+
+
 def test_write_per_channel_model_fits_rejects_missing_freq_keywords(tmp_path):
     """A header without CRVAL3/CDELT3 is rejected early."""
     cube_data = np.zeros((2, 4, 4), dtype=np.float32)

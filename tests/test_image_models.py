@@ -1141,6 +1141,65 @@ def _write_spectral_cube(
     return cube_path
 
 
+def _rewrite_freq_axis(cube_path, crval, cdelt, cunit):
+    """Rewrite the FREQ axis keywords of a cube written by _write_spectral_cube."""
+    with fits.open(cube_path, mode="update") as hdul:
+        hdul[0].header["CRVAL3"] = crval
+        hdul[0].header["CDELT3"] = cdelt
+        hdul[0].header["CUNIT3"] = cunit
+    return cube_path
+
+
+@pytest.mark.parametrize(
+    ("cunit", "scale"), [("Hz", 1.0), ("kHz", 1e3), ("MHz", 1e6), ("GHz", 1e9)]
+)
+def test_read_fits_cube_info_converts_frequency_units(tmp_path, cunit, scale):
+    """Cube frequencies are converted to Hz whatever the CUNIT of the FREQ axis."""
+    cube_path = _write_spectral_cube(tmp_path, n_channels=8, freq_mhz=700.0)
+    _rewrite_freq_axis(cube_path, 700.0e6 / scale, 12.5e6 / scale, cunit)
+
+    info = read_fits_cube_info(cube_path)
+
+    assert info.channel_width_hz == pytest.approx(12.5e6)
+    assert info.start_frequency_hz == pytest.approx(700.0e6 - 3.5 * 12.5e6)
+
+
+def test_validate_spectral_cube_accepts_ghz_cube_inside_band(tmp_path):
+    """A GHz cube inside the band passes (it used to be read as ~0.7 Hz)."""
+    cube_path = _write_spectral_cube(tmp_path, n_channels=8, pixels=64)
+    _rewrite_freq_axis(cube_path, 0.7, 0.0125, "GHz")
+    obs = ObsConfig(frequency_mhz=700.0, bandwidth_mhz=100.0, n_channels=8)
+    entry = SpectralCubeModelEntry(type="spectral_cube", cube=str(cube_path))
+
+    report = validate_spectral_cube(entry, obs, ImgConfig(pixels=64))
+
+    assert report["channel_width_hz"] == pytest.approx(12.5e6)
+
+
+def test_validate_spectral_cube_rejects_descending_cube_outside_band(tmp_path):
+    """A descending FREQ axis (CDELT3 < 0) is band-checked on its real edges."""
+    # 8 x 12.5 MHz centred at 740 MHz, descending: 690-790 MHz, beyond 650-750 MHz
+    cube_path = _write_spectral_cube(tmp_path, n_channels=8, pixels=64)
+    _rewrite_freq_axis(cube_path, 740.0e6, -12.5e6, "Hz")
+    obs = ObsConfig(frequency_mhz=700.0, bandwidth_mhz=100.0, n_channels=8)
+    entry = SpectralCubeModelEntry(type="spectral_cube", cube=str(cube_path))
+
+    with pytest.raises(ValueError, match="extends beyond the observation band"):
+        validate_spectral_cube(entry, obs, ImgConfig(pixels=64))
+
+
+def test_validate_spectral_cube_accepts_descending_cube_inside_band(tmp_path):
+    """A descending cube that lies inside the band is still accepted."""
+    cube_path = _write_spectral_cube(tmp_path, n_channels=4, pixels=64)
+    _rewrite_freq_axis(cube_path, 700.0e6, -12.5e6, "Hz")
+    obs = ObsConfig(frequency_mhz=700.0, bandwidth_mhz=100.0, n_channels=8)
+    entry = SpectralCubeModelEntry(type="spectral_cube", cube=str(cube_path))
+
+    report = validate_spectral_cube(entry, obs, ImgConfig(pixels=64))
+
+    assert report["n_channels"] == 4
+
+
 def test_read_fits_cube_info_returns_expected_shape(tmp_path):
     """read_fits_cube_info extracts spatial/spectral metadata from a 3D FITS cube."""
     cube_path = _write_spectral_cube(tmp_path, n_channels=16, pixels=32)

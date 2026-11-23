@@ -226,9 +226,6 @@ def prepare_spectral_cube_for_casa(
 
     freqs_in_hz = _freq_axis_centres(header_in, n_freq_in, axis=freq_axis)
     cdelt_freq = float(header_in[f"CDELT{freq_axis}"])
-    cunit_freq = str(header_in.get(f"CUNIT{freq_axis}") or "").strip().lower()
-    if cunit_freq == "mhz":
-        cdelt_freq *= 1e6
     if cdelt_freq < 0:
         sort_idx = np.argsort(freqs_in_hz)
         slicer = [slice(None)] * 3
