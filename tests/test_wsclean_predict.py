@@ -128,6 +128,85 @@ def test_build_wsclean_predict_argv_includes_predict_and_channels_out():
     assert argv[-1] == str(tmp_path)
 
 
+SIF_WSCLEAN = "singularity exec /opt/wsclean-3.10-dysco.sif wsclean"
+
+
+@pytest.mark.parametrize(
+    ("img_kwargs", "expected"),
+    [
+        # a container wrapper is kept whole (it used to become "singularity")
+        ({"wsclean_command": SIF_WSCLEAN}, SIF_WSCLEAN),
+        # native imaging flags after the executable are dropped for predict
+        ({"wsclean_command": "wsclean -pol V"}, "wsclean"),
+        ({"wsclean_command": f"{SIF_WSCLEAN} -pol V"}, SIF_WSCLEAN),
+        ({"wsclean_command": "/opt/bin/wsclean -pol V"}, "/opt/bin/wsclean"),
+        # a wrapper without a "wsclean" token is used verbatim
+        ({"wsclean_command": "run-wsclean.sh --site x"}, "run-wsclean.sh --site x"),
+        # an explicit predict command is used verbatim, flags included
+        (
+            {
+                "wsclean_command": "wsclean -pol V",
+                "wsclean_predict_command": "wsclean -j 4",
+            },
+            "wsclean -j 4",
+        ),
+    ],
+)
+def test_resolve_wsclean_predict_command(img_kwargs, expected):
+    from skasim.loaders.wsclean_predict import resolve_wsclean_predict_command
+
+    assert resolve_wsclean_predict_command(ImgConfig(**img_kwargs)) == expected
+
+
+def test_build_wsclean_predict_argv_keeps_container_wrapper():
+    """A container invocation is kept whole in front of -predict."""
+    argv = build_wsclean_predict_argv(
+        SIF_WSCLEAN, Path("vis.ms"), ImgConfig(pixels=64, fov_deg=0.2), "p", 4
+    )
+
+    assert argv[:5] == [
+        "singularity",
+        "exec",
+        "/opt/wsclean-3.10-dysco.sif",
+        "wsclean",
+        "-predict",
+    ]
+
+
+def test_inject_spectral_cube_uses_the_predict_command(tmp_path, monkeypatch):
+    """The spectral-cube path honours wsclean_predict_command like the others."""
+    from types import SimpleNamespace
+
+    header2d = _sin_header(64, 1e-3, (PHASE_CENTRE.ra.deg, PHASE_CENTRE.dec.deg))
+    cube, _ = _line_cube(header2d, (64, 64), PHASE_CENTRE)
+    captured = {}
+    monkeypatch.setattr(
+        "skasim.loaders.wsclean_predict.run_wsclean_predict",
+        lambda **kwargs: captured.update(kwargs),
+    )
+    img = ImgConfig(
+        pixels=64,
+        imager="wsclean",
+        wsclean_command="wsclean -pol V",
+        wsclean_predict_command=SIF_WSCLEAN,
+    )
+
+    report = inject_spectral_cube_with_wsclean_predict(
+        SimpleNamespace(work_dir=tmp_path),
+        SimpleNamespace(type="spectral_cube"),
+        0,
+        tmp_path / "vis.MS",
+        img,
+        cube,
+        _cube_header(header2d),
+        3,
+        phase_center=PHASE_CENTRE,
+    )
+
+    assert captured["wsclean_command"] == SIF_WSCLEAN
+    assert report["wsclean_command"] == SIF_WSCLEAN
+
+
 def test_merge_model_data_into_data_adds_model_to_data(monkeypatch, tmp_path):
     """DATA becomes DATA + MODEL_DATA."""
     data = np.array([[[1 + 0j, 2 + 0j]]])

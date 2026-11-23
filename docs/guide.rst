@@ -339,9 +339,11 @@ Spectral cubes
    `issue #50 <https://github.com/espsrc/skasim/issues/50>`_).
 
 WSClean predict settings
-   Threads and the WSClean executable for prediction come from the first
+   Threads and the WSClean command for prediction come from the first
    ``wsclean`` imaging block (or the first imaging block when none uses
-   WSClean); ``wsclean_predict_command`` overrides the executable.
+   WSClean). ``wsclean_predict_command`` is used verbatim when set. Otherwise
+   ``wsclean_command`` is used up to its ``wsclean`` executable, so a container
+   wrapper is kept and imaging flags after it (e.g. ``-pol V``) are dropped.
 
 Spectral Reference Policy
 -------------------------
