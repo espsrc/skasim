@@ -6,8 +6,11 @@ import json
 import os
 import pickle
 import shutil
+import signal
 import subprocess
+import threading
 import time
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -1242,10 +1245,15 @@ def _run_imaging_pass(
 
 
 def run(config: SimConfig) -> None:
-    """Execute the full simulation pipeline from a SimConfig."""
-    import matplotlib
+    """Execute the full simulation pipeline from a SimConfig.
 
-    from .weblog import render_weblog
+    The run record is finalised exactly once. Any failure of the simulation
+    stages, including Ctrl-C and SIGTERM, marks the run failed and re-raises the
+    original exception. Once the stages finish the run stays completed: a
+    weblog or summary failure after that point is logged and recorded as a
+    milestone, never turned into a failed run.
+    """
+    import matplotlib
 
     matplotlib.use("Agg", force=True)
 
@@ -1253,124 +1261,185 @@ def run(config: SimConfig) -> None:
     ctx = create_run_context(config)
 
     try:
-        logger.info(f"Telescope : {config.telescope}")
-        logger.info(f"Frequency : {config.observation.frequency_mhz} MHz")
-        logger.info(f"Bandwidth : {config.observation.bandwidth_mhz} MHz")
-        logger.info(f"Channels  : {config.observation.n_channels}")
-        logger.info(f"Obs time  : {config.observation.observation_time_s} s")
-        logger.info(f"Imager(s) : {', '.join(img.imager for img in config.imaging)}")
-
-        telescope = build_telescope(ctx)
-        telescope_png = (
-            ctx.work_dir
-            / f"{ctx.work_dir.name}_{config.telescope}_{config.telescope_version or ''}_telescope.png"
-        )
-        try:
-            telescope.plot_telescope(file=str(telescope_png))
-        finally:
-            import matplotlib.pyplot as plt
-
-            plt.close("all")
-        ctx.manifest.add_output(
-            "plot",
-            str(telescope_png.relative_to(ctx.work_dir)),
-            role="telescope",
-        )
-
-        # Resolve per-block image geometry once we have a telescope.
-        diffraction_fov_deg, _beam_arcsec, _upper_frequency_hz, geometries = (
-            _resolve_run_geometry(ctx, telescope)
-        )
-        effective_images = [
-            _effective_img_config(img, geometries[img.tag])
-            for img in ctx.config.imaging
-        ]
-        freq = config.observation.frequency_mhz * u.MHz
-        simulation_fov_deg = _simulation_fov_deg(diffraction_fov_deg, geometries)
-        simulation_fov = simulation_fov_deg * u.deg
-        logger.info(
-            "Simulation FoV: {:.4f} deg (covers diffraction limit and all image blocks)",
-            simulation_fov.to(u.deg).value,
-        )
-
-        sky_model, sky_center = build_sky_model(ctx, simulation_fov)
-        center = parse_center(config.center, sky_center)
-        logger.info(f"Centre    : {center.to_string('hmsdms')}")
-        _record_sky_layout(ctx, center, simulation_fov, freq, sky_model=sky_model)
-        try:
-            from .imaging import write_sky_model_previews
-
-            for path, role in write_sky_model_previews(
-                sky_model,
-                center,
-                simulation_fov,
-                ctx.work_dir,
-                ctx.work_dir.name,
-            ):
-                ctx.manifest.add_output("plot", path, role=role)
-            write_image_model_previews(ctx, simulation_fov, center)
-        except Exception as exc:
-            logger.warning(f"Sky model previews failed: {exc}")
-            logger.exception("Sky model preview traceback")
-            ctx.add_milestone(
-                "sky_model_previews_failed", "failed", details={"error": str(exc)}
-            )
-
-        observation, _, bandwidth, n_channels, delta_freq, start_freq = (
-            build_observation(ctx, center, telescope, sky_center=sky_center)
-        )
-        logger.info(f"StartFreq : {start_freq.to_value(u.MHz):.3f} MHz (chan 0 centre)")
-        logger.info(f"DeltaFreq : {delta_freq.to(u.MHz).value:.3f} MHz")
-        logger.info(f"N channels: {n_channels}")
-
-        # phase 1: simulation (includes model injection)
-        visibility_path = _run_simulation_phase(
-            ctx,
-            telescope,
-            observation,
-            sky_model,
-            center,
-            simulation_fov,
-            effective_images,
-        )
-
-        # realistic thermal-noise injection (post-simulation, post-model injection)
-        if config.noise_injection.enabled:
-            _run_noise_injection(ctx, visibility_path, freq)
-
-        # UV coverage (shadeMS) — once per run, before imaging
-        if config.uv_coverage:
-            _run_uv_coverage(ctx, visibility_path)
-
-        # phase 2: batch imaging
-        _record_imaging_spectral_modes(ctx, effective_images)
-        for img_config in effective_images:
-            _run_imaging_pass(ctx, visibility_path, img_config, freq, center)
-
-        ctx.manifest.mark_completed()
-        ctx.manifest.add_output("weblog", ctx.weblog_path.name)
-        ctx.save_manifest()
-
-        render_weblog(ctx.manifest, ctx.work_dir)
-        logger.info(f"Weblog written to {ctx.weblog_path}")
-
-        # spectral-cube summary
-        if has_spectral_cube_model(config):
-            _log_spectral_cube_summary(ctx)
-
-        elapsed = time.time() - t0
-        logger.info(f"Done. Elapsed: {elapsed:.1f} s")
-
-    except Exception as exc:
-        ctx.manifest.mark_failed(str(exc))
-        ctx.manifest.add_output("weblog", ctx.weblog_path.name)
-        ctx.save_manifest()
-        render_weblog(ctx.manifest, ctx.work_dir)
-        logger.info(f"Failure weblog written to {ctx.weblog_path}")
+        with _sigterm_raises_system_exit():
+            _run_stages(ctx)
+    except BaseException as exc:
+        _finalise_failed_run(ctx, exc)
         raise
+
+    ctx.manifest.mark_completed()
+    ctx.manifest.add_output("weblog", ctx.weblog_path.name)
+    ctx.save_manifest()
+    _render_weblog_safely(ctx)
+
+    if has_spectral_cube_model(config):
+        try:
+            _log_spectral_cube_summary(ctx)
+        except Exception as exc:
+            logger.warning(f"Spectral-cube summary failed: {exc}")
 
     elapsed = time.time() - t0
     logger.info(f"Done. Elapsed: {elapsed:.1f} s")
+
+
+@contextmanager
+def _sigterm_raises_system_exit():
+    """Turn SIGTERM into SystemExit so a terminated run is marked failed.
+
+    Only the main thread can install signal handlers; elsewhere this is a no-op.
+    The previous handler is restored on exit.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _handler(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    previous = signal.signal(signal.SIGTERM, _handler)
+    try:
+        yield
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _failure_message(exc: BaseException) -> str:
+    """Return a readable error string, also for exceptions without a message."""
+    text = str(exc)
+    return text if text else type(exc).__name__
+
+
+def _finalise_failed_run(ctx: RunContext, exc: BaseException) -> None:
+    """Mark the run failed and render the failure weblog without masking exc."""
+    ctx.manifest.mark_failed(_failure_message(exc))
+    ctx.manifest.add_output("weblog", ctx.weblog_path.name)
+    try:
+        ctx.save_manifest()
+    except Exception as save_exc:
+        logger.error(f"Could not save the failed-run manifest: {save_exc}")
+    if _render_weblog_safely(ctx):
+        logger.info(f"Failure weblog written to {ctx.weblog_path}")
+
+
+def _render_weblog_safely(ctx: RunContext) -> bool:
+    """Render the weblog; on error log it, record a milestone and return False."""
+    from .weblog import render_weblog
+
+    try:
+        render_weblog(ctx.manifest, ctx.work_dir)
+    except Exception as exc:
+        logger.error(f"Weblog rendering failed: {exc}")
+        logger.exception("Weblog rendering traceback")
+        ctx.manifest.outputs = [
+            output for output in ctx.manifest.outputs if output.kind != "weblog"
+        ]
+        try:
+            ctx.add_milestone(
+                "weblog_render_failed", "failed", details={"error": str(exc)}
+            )
+        except Exception as save_exc:
+            logger.error(f"Could not save the manifest: {save_exc}")
+        return False
+    logger.info(f"Weblog written to {ctx.weblog_path}")
+    return True
+
+
+def _run_stages(ctx: RunContext) -> None:
+    """Run the simulation stages, from telescope to imaging."""
+    config = ctx.config
+    logger.info(f"Telescope : {config.telescope}")
+    logger.info(f"Frequency : {config.observation.frequency_mhz} MHz")
+    logger.info(f"Bandwidth : {config.observation.bandwidth_mhz} MHz")
+    logger.info(f"Channels  : {config.observation.n_channels}")
+    logger.info(f"Obs time  : {config.observation.observation_time_s} s")
+    logger.info(f"Imager(s) : {', '.join(img.imager for img in config.imaging)}")
+
+    telescope = build_telescope(ctx)
+    telescope_png = (
+        ctx.work_dir
+        / f"{ctx.work_dir.name}_{config.telescope}_{config.telescope_version or ''}_telescope.png"
+    )
+    try:
+        telescope.plot_telescope(file=str(telescope_png))
+    finally:
+        import matplotlib.pyplot as plt
+
+        plt.close("all")
+    ctx.manifest.add_output(
+        "plot",
+        str(telescope_png.relative_to(ctx.work_dir)),
+        role="telescope",
+    )
+
+    # Resolve per-block image geometry once we have a telescope.
+    diffraction_fov_deg, _beam_arcsec, _upper_frequency_hz, geometries = (
+        _resolve_run_geometry(ctx, telescope)
+    )
+    effective_images = [
+        _effective_img_config(img, geometries[img.tag]) for img in ctx.config.imaging
+    ]
+    freq = config.observation.frequency_mhz * u.MHz
+    simulation_fov_deg = _simulation_fov_deg(diffraction_fov_deg, geometries)
+    simulation_fov = simulation_fov_deg * u.deg
+    logger.info(
+        "Simulation FoV: {:.4f} deg (covers diffraction limit and all image blocks)",
+        simulation_fov.to(u.deg).value,
+    )
+
+    sky_model, sky_center = build_sky_model(ctx, simulation_fov)
+    center = parse_center(config.center, sky_center)
+    logger.info(f"Centre    : {center.to_string('hmsdms')}")
+    _record_sky_layout(ctx, center, simulation_fov, freq, sky_model=sky_model)
+    try:
+        from .imaging import write_sky_model_previews
+
+        for path, role in write_sky_model_previews(
+            sky_model,
+            center,
+            simulation_fov,
+            ctx.work_dir,
+            ctx.work_dir.name,
+        ):
+            ctx.manifest.add_output("plot", path, role=role)
+        write_image_model_previews(ctx, simulation_fov, center)
+    except Exception as exc:
+        logger.warning(f"Sky model previews failed: {exc}")
+        logger.exception("Sky model preview traceback")
+        ctx.add_milestone(
+            "sky_model_previews_failed", "failed", details={"error": str(exc)}
+        )
+
+    observation, _, bandwidth, n_channels, delta_freq, start_freq = build_observation(
+        ctx, center, telescope, sky_center=sky_center
+    )
+    logger.info(f"StartFreq : {start_freq.to_value(u.MHz):.3f} MHz (chan 0 centre)")
+    logger.info(f"DeltaFreq : {delta_freq.to(u.MHz).value:.3f} MHz")
+    logger.info(f"N channels: {n_channels}")
+
+    # phase 1: simulation (includes model injection)
+    visibility_path = _run_simulation_phase(
+        ctx,
+        telescope,
+        observation,
+        sky_model,
+        center,
+        simulation_fov,
+        effective_images,
+    )
+
+    # realistic thermal-noise injection (post-simulation, post-model injection)
+    if config.noise_injection.enabled:
+        _run_noise_injection(ctx, visibility_path, freq)
+
+    # UV coverage (shadeMS) — once per run, before imaging
+    if config.uv_coverage:
+        _run_uv_coverage(ctx, visibility_path)
+
+    # phase 2: batch imaging
+    _record_imaging_spectral_modes(ctx, effective_images)
+    for img_config in effective_images:
+        _run_imaging_pass(ctx, visibility_path, img_config, freq, center)
 
 
 def _log_spectral_cube_summary(ctx: RunContext) -> None:

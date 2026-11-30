@@ -1071,6 +1071,93 @@ def test_run_renders_weblog_on_failure(tmp_path, monkeypatch):
     assert "boom" in weblog
 
 
+def _run_with_stages(tmp_path, monkeypatch, stages, *, weblog_error=None):
+    """Run pipeline.run with the stages replaced; return (raised, manifest)."""
+    import skasim.pipeline as pipeline
+    import skasim.weblog as weblog
+
+    monkeypatch.setattr(pipeline, "_run_stages", stages)
+    if weblog_error is not None:
+
+        def _broken_render(manifest, work_dir):
+            raise weblog_error
+
+        monkeypatch.setattr(weblog, "render_weblog", _broken_render)
+
+    monkeypatch.chdir(tmp_path)
+    raised = None
+    try:
+        pipeline.run(SimConfig(output_dir="run", imaging=[ImgConfig()]))
+    except BaseException as exc:
+        raised = exc
+    manifest = json.loads((tmp_path / "run" / "run_manifest.json").read_text())
+    return raised, manifest
+
+
+def test_run_stays_completed_when_weblog_render_fails(tmp_path, monkeypatch):
+    """A weblog error after the stages finish does not turn the run into a failure."""
+    raised, manifest = _run_with_stages(
+        tmp_path,
+        monkeypatch,
+        lambda ctx: None,
+        weblog_error=RuntimeError("template broke"),
+    )
+
+    assert raised is None
+    assert manifest["status"] == "completed"
+    assert manifest["errors"] == []
+    failed = [m for m in manifest["milestones"] if m["name"] == "weblog_render_failed"]
+    assert failed[0]["details"]["error"] == "template broke"
+    assert not any(output["kind"] == "weblog" for output in manifest["outputs"])
+
+
+def test_run_keeps_original_error_when_failure_weblog_fails(tmp_path, monkeypatch):
+    """A broken failure weblog neither replaces nor hides the stage error."""
+
+    def stages(ctx):
+        raise RuntimeError("boom")
+
+    raised, manifest = _run_with_stages(
+        tmp_path, monkeypatch, stages, weblog_error=ValueError("template broke")
+    )
+
+    assert isinstance(raised, RuntimeError)
+    assert str(raised) == "boom"
+    assert manifest["status"] == "failed"
+    assert manifest["errors"] == ["boom"]
+
+
+def test_run_marks_interrupted_run_failed(tmp_path, monkeypatch):
+    """Ctrl-C during the stages leaves a failed run record, not a running one."""
+
+    def stages(ctx):
+        raise KeyboardInterrupt
+
+    raised, manifest = _run_with_stages(tmp_path, monkeypatch, stages)
+
+    assert isinstance(raised, KeyboardInterrupt)
+    assert manifest["status"] == "failed"
+    assert manifest["errors"] == ["KeyboardInterrupt"]
+    assert (tmp_path / "run" / "weblog.html").exists()
+
+
+def test_run_marks_terminated_run_failed(tmp_path, monkeypatch):
+    """SIGTERM during the stages exits with 143 and leaves a failed run record."""
+    import signal
+
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def stages(ctx):
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    raised, manifest = _run_with_stages(tmp_path, monkeypatch, stages)
+
+    assert isinstance(raised, SystemExit)
+    assert raised.code == 128 + signal.SIGTERM
+    assert manifest["status"] == "failed"
+    assert signal.getsignal(signal.SIGTERM) is previous
+
+
 def test_run_records_failure_milestone_details_as_dict(tmp_path, monkeypatch):
     """Failure milestones remain serializable when a phase raises."""
     import skasim.pipeline as pipeline
