@@ -4,7 +4,7 @@
 
 # skasim — Spanish SRC SKA Simulator
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Package](https://img.shields.io/badge/pkg-0.5.0-orange)](https://github.com/espsrc/skasim)
 [![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://espsrc.github.io/skasim/)
 
@@ -86,13 +86,13 @@ Realistic science demonstrations are collected in the public **science-case gall
 
 ## Dependencies
 
-- **Python** ≥ 3.10 (and < 3.13)
+- **Python** ≥ 3.11 (and < 3.13)
 - **[Karabo pipeline](https://github.com/i4ds/Karabo-Pipeline)** (Conda-installable, includes OSKAR and ska-sdp-datamodels)
 - **OSKAR** simulation backend (included in Karabo)
 - **WSClean** (optional) — for cleaned imaging
 - **python-casacore** / **CASA** (required by the relevant image-model paths) — for image preparation and measurement-set updates
 
-Karabo 0.36 drops the RASCIL dependency; see Karabo's [migration guide](https://i4ds.github.io/Karabo-Pipeline/migration_rascil.html). This is what allowed the validated cluster runtime to move to Python 3.12 (Karabo 0.36, CUDA 12); the package metadata targets Python 3.10–3.12.
+Karabo 0.36 drops the RASCIL dependency; see Karabo's [migration guide](https://i4ds.github.io/Karabo-Pipeline/migration_rascil.html). This is what allowed the validated cluster runtime to move to Python 3.12 (Karabo 0.36, CUDA 12); the package metadata targets Python 3.11–3.12 (astropy 8 and other dependencies need 3.11).
 
 ---
 
