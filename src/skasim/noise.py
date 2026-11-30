@@ -119,7 +119,9 @@ def _read_ms_metadata(ms_path: str | Path):
         # inspect first row for shape
         first = tbl.getcell("DATA", 0)
         if not isinstance(first, np.ndarray) or first.ndim != 2:
-            raise ValueError(f"DATA column first row has unexpected shape/type: {type(first)}")
+            raise ValueError(
+                f"DATA column first row has unexpected shape/type: {type(first)}"
+            )
         n_channels, n_correlations = first.shape
         n_rows = tbl.nrows()
     return ant1, ant2, interval, n_rows, n_channels, n_correlations
@@ -172,7 +174,9 @@ def inject_noise(
     table = require_casacore()
     ms_path = Path(ms_path).expanduser()
 
-    ant1, ant2, interval, n_rows, n_channels, n_correlations = _read_ms_metadata(ms_path)
+    ant1, ant2, interval, n_rows, n_channels, n_correlations = _read_ms_metadata(
+        ms_path
+    )
     sefd = sefd_values(sefd_antennas)
 
     # validate antenna indices
@@ -185,7 +189,9 @@ def inject_noise(
 
     # baseline sigma for unit integration time (t_int = 1 s)
     # actual per-row sigma scales with interval^{-1/2}
-    sigma_map = compute_baseline_sigma(sefd, eta_c, t_int_s=1.0, delta_nu_hz=delta_nu_hz)
+    sigma_map = compute_baseline_sigma(
+        sefd, eta_c, t_int_s=1.0, delta_nu_hz=delta_nu_hz
+    )
     per_row_sigma = _per_row_sigma(ant1, ant2, interval, sigma_map)
 
     rng = np.random.default_rng(random_seed)
@@ -221,11 +227,15 @@ def inject_noise(
             if has_weight_spectrum:
                 weight_spec = np.repeat(
                     row_weight[:, np.newaxis, np.newaxis],
-                    n_channels, axis=1,
+                    n_channels,
+                    axis=1,
                 )
                 weight_spec = np.repeat(weight_spec, n_correlations, axis=2)
                 tbl.putcol(
-                    "WEIGHT_SPECTRUM", weight_spec, startrow=start, nrow=nrow,
+                    "WEIGHT_SPECTRUM",
+                    weight_spec,
+                    startrow=start,
+                    nrow=nrow,
                 )
 
     summary = {
