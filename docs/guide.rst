@@ -63,7 +63,9 @@ Top-level run settings:
 - ``source_flux_jy`` / ``stokes_q_jy`` / ``stokes_u_jy`` / ``stokes_v_jy``:
   Generated point-source mode (used when no explicit sky model is supplied).
 - ``center`` (Optional[str]): Field centre as a sexagesimal string
-  (e.g. ``"10h01m35.1s 2d41m41s"``). Overrides the sky-model-derived centre.
+  (e.g. ``"10h01m35.1s 2d41m41s"`` or ``"10:01:35.1 02:41:41"``, RA in hours).
+  Overrides the sky-model-derived centre. A value that cannot be parsed is
+  rejected when the config is loaded.
 - ``seed`` (Optional[int], CLI ``--seed``): Seed for the random positions of
   generated sources and for injected noise. When omitted, a seed is drawn at
   the start of the run. The effective seed is recorded as ``seed`` in the run

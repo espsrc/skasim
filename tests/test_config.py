@@ -841,3 +841,17 @@ def test_sim_config_seed_defaults_to_none_and_rejects_negative():
     assert SimConfig(seed=7).seed == 7
     with pytest.raises(ValidationError):
         SimConfig(seed=-1)
+
+
+@pytest.mark.parametrize(
+    "center", ["not-a-coordinate", "10h01m35s", "10h00m00s 95d00m00s"]
+)
+def test_sim_config_rejects_unparseable_center(center):
+    """A centre astropy cannot read fails at load time with the accepted formats."""
+    with pytest.raises(ValidationError, match="cannot parse center.*10h01m35.1s"):
+        SimConfig(center=center)
+
+
+def test_sim_config_keeps_valid_center_verbatim():
+    """A valid centre is stored exactly as given."""
+    assert SimConfig(center="10:01:35.1 02:41:41").center == "10:01:35.1 02:41:41"

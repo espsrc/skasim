@@ -481,12 +481,11 @@ def test_parse_center_with_colons():
     assert result.ra.to(u.deg).value == pytest.approx(150.3962, abs=1e-3)
 
 
-def test_parse_center_invalid_returns_fallback():
-    """Unparseable string falls back gracefully."""
+def test_parse_center_invalid_raises():
+    """An unparseable string is an error, not a silent switch to the fallback."""
     fallback = SkyCoord(5 * u.deg, -10 * u.deg)
-    result = parse_center("not-a-coordinate", fallback)
-    assert result.ra.value == pytest.approx(5.0)
-    assert result.dec.value == pytest.approx(-10.0)
+    with pytest.raises(ValueError, match="cannot parse center 'not-a-coordinate'"):
+        parse_center("not-a-coordinate", fallback)
 
 
 # --------------------------------------------------------------------------- #

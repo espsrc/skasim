@@ -61,6 +61,24 @@ def frequency_unit_to_hz(cunit: Optional[str]) -> float:
         ) from None
 
 
+def parse_center_string(text: str):
+    """Parse a field-centre string (RA in hours, Dec in degrees) to a SkyCoord.
+
+    Accepts e.g. ``"10h01m35.1s 2d41m41s"`` or ``"10:01:35.1 02:41:41"``;
+    raises ValueError for anything astropy cannot read.
+    """
+    from astropy.coordinates import SkyCoord
+
+    coords = text.replace(",", " ").replace(":", " ")
+    try:
+        return SkyCoord(coords, unit=(u.hourangle, u.deg))
+    except Exception as exc:
+        raise ValueError(
+            f"cannot parse center {text!r} ({exc}); expected RA in hours and Dec "
+            "in degrees, e.g. '10h01m35.1s 2d41m41s' or '10:01:35.1 02:41:41'"
+        ) from None
+
+
 def mapping_unit(unit_str: Optional[str]) -> Optional[str]:
     if unit_str is None:
         return None

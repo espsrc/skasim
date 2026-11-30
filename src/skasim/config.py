@@ -14,9 +14,11 @@ from .image_geometry import (
     resolve_image_geometry,
     validate_geometry_triplet,
 )
+from .utils import parse_center_string
+
+_REMOVED_PHASE_CENTRE_FIELDS = ("phase_center_ra_deg", "phase_center_dec_deg")
 
 # spectral-grid defaults (used when all three are omitted)
-_REMOVED_PHASE_CENTRE_FIELDS = ("phase_center_ra_deg", "phase_center_dec_deg")
 _DEFAULT_BW_MHZ = 100.0
 _DEFAULT_NCH = 8
 _DEFAULT_DF_MHZ = 12.5
@@ -603,6 +605,15 @@ class SimConfig(BaseModel):
     @classmethod
     def _normalise_catalog(cls, value):
         return _normalise_catalog_value(value)
+
+    @field_validator("center")
+    @classmethod
+    def _center_must_parse(cls, value: Optional[str]) -> Optional[str]:
+        # fail at load time rather than after the telescope and sky are built;
+        # the string itself is kept as given
+        if value is not None:
+            parse_center_string(value)
+        return value
 
     @field_validator("fits_image")
     @classmethod

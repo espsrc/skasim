@@ -45,7 +45,12 @@ from .noise import inject_noise, load_sefd_file
 from .primary_beam import GaussianStationBeam, angular_separation_deg, simulation_beam
 from .runtime import require_karabo_module
 from .sky import SkyModel, Source
-from .utils import build_shadems_uv_coverage_argv, get_diameter, run_shadems_command
+from .utils import (
+    build_shadems_uv_coverage_argv,
+    get_diameter,
+    parse_center_string,
+    run_shadems_command,
+)
 
 # --------------------------------------------------------------------------- #
 # workdir + logging
@@ -443,13 +448,14 @@ def _record_sky_layout(
 
 
 def parse_center(center_str: Optional[str], fallback: SkyCoord) -> SkyCoord:
+    """Return the configured centre, or ``fallback`` when none is set.
+
+    An unparseable string raises ValueError instead of silently using the
+    fallback.
+    """
     if center_str is None:
         return fallback
-    try:
-        coords_str = center_str.replace(",", " ").replace(":", " ")
-        return SkyCoord(coords_str, unit=(u.hourangle, u.deg))
-    except Exception:
-        return fallback
+    return parse_center_string(center_str)
 
 
 # --------------------------------------------------------------------------- #
