@@ -140,7 +140,7 @@ Key options:
   --noise-rms-end JY          OSKAR station noise RMS end
   --flux-scale N              Scale file-backed Stokes I flux density
   --column-mapping INDICES    Comma-separated FITS catalog column indices
-  --overwrite                 Replace an existing output directory
+  --overwrite                 Replace a previous skasim run in the output directory
 ```
 
 Run `skasim --help` for the complete reference, or check the full API documentation.

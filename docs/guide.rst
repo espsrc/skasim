@@ -82,8 +82,12 @@ Top-level run settings:
 - ``shadems_command`` (str): Command used for ``shadeMS`` (default: ``shadems``).
 - ``uv_coverage_canvas_size`` (int): Square canvas size for the UV-coverage plot.
 - ``output_dir`` (Optional[str]): Exact output directory. Defaults to
-  ``YYYYMMDD_HHMMSS_<telescope>``.
-- ``overwrite`` (bool): Remove an existing output directory before running.
+  ``YYYYMMDD_HHMMSS_<telescope>``. It must be new or empty unless
+  ``overwrite`` is set.
+- ``overwrite`` (bool): Delete a previous skasim run in ``output_dir`` before
+  running. Only a directory holding a ``run_manifest.json`` is deleted, and
+  never the filesystem root, the home directory, or the working directory or
+  one of its parents.
 - ``title`` / ``description`` (Optional[str]): Human metadata shown in the weblog
   and manifest (config-file only, not CLI flags).
 - ``sky_format`` / ``column_mapping`` / ``flux_scale``: Options shared with the

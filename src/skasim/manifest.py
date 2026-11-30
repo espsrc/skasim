@@ -152,6 +152,51 @@ class RunContext(BaseModel):
         return ms
 
 
+MANIFEST_NAME = "run_manifest.json"
+
+
+def _prepare_work_dir(work_dir: Path, overwrite: bool) -> None:
+    """Create an empty work_dir, replacing a previous skasim run only on request.
+
+    A non-empty directory is an error unless ``overwrite`` is set, so products
+    of an earlier run are never mixed into a new one. With ``overwrite`` the
+    directory is deleted only when it holds a skasim run manifest and is not
+    the filesystem root, the home directory, or the working directory (or one
+    of its parents).
+    """
+    if work_dir.exists() and not work_dir.is_dir():
+        raise FileExistsError(f"output path {work_dir} exists and is not a directory")
+    if work_dir.is_dir() and any(work_dir.iterdir()):
+        if not overwrite:
+            raise FileExistsError(
+                f"output directory {work_dir} is not empty; choose another "
+                "output_dir, or set overwrite (--overwrite) to replace a previous "
+                "skasim run there"
+            )
+        _check_safe_to_delete(work_dir)
+        shutil.rmtree(work_dir)
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+
+def _check_safe_to_delete(work_dir: Path) -> None:
+    """Raise unless work_dir is a previous skasim run that is safe to remove."""
+    cwd = Path.cwd().resolve()
+    if work_dir in (Path(work_dir.anchor), Path.home().resolve()) or (
+        cwd == work_dir or work_dir in cwd.parents
+    ):
+        raise PermissionError(
+            f"refusing to delete {work_dir} for overwrite: it is the filesystem "
+            "root, the home directory, or the working directory or one of its "
+            "parents; choose a dedicated output_dir"
+        )
+    if not (work_dir / MANIFEST_NAME).is_file():
+        raise PermissionError(
+            f"refusing to delete {work_dir} for overwrite: it has no {MANIFEST_NAME}, "
+            "so it is not a previous skasim run; remove it yourself or choose "
+            "another output_dir"
+        )
+
+
 def create_run_context(config: SimConfig) -> RunContext:
     """create work_dir, init logger, build RunContext with empty manifest."""
     if config.output_dir is not None:
@@ -161,9 +206,7 @@ def create_run_context(config: SimConfig) -> RunContext:
         run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
         run_id = f"{run_id}_{config.telescope.replace('-', '_')}"
         work_dir = Path(run_id).resolve()
-    if config.overwrite and work_dir.exists():
-        shutil.rmtree(work_dir)
-    work_dir.mkdir(parents=True, exist_ok=True)
+    _prepare_work_dir(work_dir, config.overwrite)
 
     log_file = str(work_dir / f"{work_dir.name}.log")
     init_logger(log_file)
@@ -182,7 +225,7 @@ def create_run_context(config: SimConfig) -> RunContext:
         manifest=manifest,
         visibility_path=work_dir / "visibilities.MS",
         log_path=Path(log_file),
-        manifest_path=work_dir / "run_manifest.json",
+        manifest_path=work_dir / MANIFEST_NAME,
         weblog_path=work_dir / "weblog.html",
         sky_file_resolved=None,
     )

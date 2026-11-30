@@ -275,7 +275,9 @@ def main(argv: Optional[List[str]] = None) -> None:
         help="Exact output directory; defaults to YYYYMMDD_HHMMSS_<telescope>",
     )
     outputs.add_argument(
-        "--overwrite", action="store_true", help="Overwrite existing outputs"
+        "--overwrite",
+        action="store_true",
+        help="Replace a previous skasim run in the output directory",
     )
 
     advanced = p.add_argument_group("advanced")
