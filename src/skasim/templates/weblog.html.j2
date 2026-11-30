@@ -168,6 +168,7 @@
             {% if simulation_duration %} · simulation {{ simulation_duration }}{% endif %}
             {% if imaging_duration %} · imaging {{ imaging_duration }}{% endif %}
             {% if disk_usage %} · {{ disk_usage }} on disk{% endif %}
+            {% if manifest.seed is not none %} · seed {{ manifest.seed }}{% endif %}
           </div>
           {% if manifest.config.title %}
           <div class="summary-title">{{ manifest.config.title }}</div>

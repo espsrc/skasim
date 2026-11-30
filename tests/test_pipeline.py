@@ -170,8 +170,47 @@ def test_build_observation_centres_the_channel_grid_and_records_band_edges(
     assert milestone.details["last_channel_centre_mhz"] == pytest.approx(1658.5)
     assert captured["start_date_and_time"] == datetime(2026, 1, 1, tzinfo=timezone.utc)
     assert milestone.details["start_time_utc"] == "2026-01-01 00:00:00"
+    assert milestone.details["start_time_source"] == "culmination_today"
     # no sky_center passed: it defaults to the effective centre, so no drift.
     assert milestone.details["sky_model_center_ra_deg"] == pytest.approx(0.0)
+
+
+def test_build_observation_uses_configured_start_time(tmp_path, monkeypatch):
+    """An explicit start_time is used verbatim instead of today's culmination."""
+    import skasim.pipeline as pipeline
+
+    captured = {}
+    monkeypatch.setattr(
+        pipeline,
+        "require_karabo_module",
+        lambda _: type(
+            "ObservationModule",
+            (),
+            {"Observation": staticmethod(lambda **kwargs: captured.update(kwargs))},
+        ),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "source_ref_get_best_observation_time",
+        lambda center, telescope: pytest.fail("culmination should not be computed"),
+    )
+    ctx = create_run_context(
+        SimConfig(
+            output_dir=str(tmp_path / "timed"),
+            observation=ObsConfig(start_time="2026-03-01T14:30:00+02:00"),
+        )
+    )
+
+    pipeline.build_observation(ctx, SkyCoord(0.0 * u.deg, 0.0 * u.deg), object())
+    milestone = next(
+        item
+        for item in ctx.manifest.milestones
+        if item.name == "observation_configured"
+    )
+
+    assert captured["start_date_and_time"].isot == "2026-03-01T12:30:00.000"
+    assert milestone.details["start_time_utc"] == "2026-03-01 12:30:00"
+    assert milestone.details["start_time_source"] == "config"
 
 
 def test_build_observation_records_sky_model_centre_drift(tmp_path, monkeypatch):
@@ -822,6 +861,30 @@ def test_build_sky_model_random_sources_stay_inside_the_field(tmp_path):
     # the sources do fill the box rather than collapsing onto the reference
     assert np.abs(d_lon.to_value(u.deg)).max() > 0.5 * half_width
     assert np.abs(d_lat.to_value(u.deg)).max() > 0.5 * half_width
+
+
+def _generated_positions(tmp_path, name, seed):
+    config = SimConfig(source_flux_jy=[1.0] * 5, seed=seed, output_dir=name)
+    sky, _ = build_sky_model(_make_ctx(tmp_path, config), fov=1.0 * u.deg)
+    return np.asarray(sky.sources[:, :2], dtype=float)
+
+
+def test_build_sky_model_random_sources_follow_the_seed(tmp_path):
+    """The same seed gives the same generated sky; another seed a different one."""
+    first = _generated_positions(tmp_path, "a", 7)
+    again = _generated_positions(tmp_path, "b", 7)
+    other = _generated_positions(tmp_path, "c", 8)
+
+    np.testing.assert_array_equal(first, again)
+    assert not np.allclose(first[1:], other[1:])
+
+
+def test_build_sky_model_random_records_seed(tmp_path):
+    """The sky milestone records the seed the positions were drawn from."""
+    ctx = _make_ctx(tmp_path, SimConfig(source_flux_jy=[1.0, 2.0], seed=11))
+    build_sky_model(ctx, fov=1.0 * u.deg)
+    loaded = next(m for m in ctx.manifest.milestones if m.name == "sky_model_loaded")
+    assert loaded.details["seed"] == 11
 
 
 def test_build_sky_model_random_single_source(tmp_path):
@@ -1842,3 +1905,31 @@ def test_footprint_outline_accepts_fk5_model(tmp_path):
     # 32 pixels of 1e-3 deg: the edges sit ~16 px = 0.96 arcmin from the centre
     assert np.all(np.isfinite(east)) and np.all(np.isfinite(north))
     assert np.max(np.abs(north)) == pytest.approx(0.96, abs=0.01)
+
+
+def test_noise_injection_draws_from_the_run_seed(tmp_path, monkeypatch):
+    """Noise is seeded from the run seed, and the seed is recorded."""
+    import skasim.pipeline as pipeline
+
+    sefd_path = tmp_path / "sefd.json"
+    sefd_path.write_text('{"telescope": "T", "band": "L", "antennas": []}')
+    seeds = []
+    monkeypatch.setattr(pipeline, "load_sefd_file", lambda path: [])
+    monkeypatch.setattr(
+        pipeline,
+        "inject_noise",
+        lambda **kwargs: seeds.append(kwargs["random_seed"]) or {},
+    )
+    config = SimConfig(
+        seed=5,
+        noise_injection={"enabled": True, "sefd_file": str(sefd_path)},
+    )
+    ctx = _make_ctx(tmp_path, config)
+
+    pipeline._run_noise_injection(ctx, ctx.visibility_path, 700 * u.MHz)
+
+    assert seeds == [ctx.random_seed("noise")]
+    done = next(
+        m for m in ctx.manifest.milestones if m.name == "noise_injection_completed"
+    )
+    assert done.details["seed"] == 5

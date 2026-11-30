@@ -18,6 +18,7 @@ from typing import Dict, List, Optional, Tuple
 import astropy.units as u
 import numpy as np
 from astropy.coordinates import SkyCoord
+from astropy.time import Time
 from loguru import logger
 
 from .config import (
@@ -763,6 +764,7 @@ def build_sky_model(
     n_sources = len(intensities)
     reference = SkyCoord(source_ref.ra, source_ref.dec)
     half_width = 0.4 * fov  # sources fill the central 80% of the field
+    rng = np.random.default_rng(ctx.random_seed("generated_sources"))
     sources: List[Source] = []
     for idx in range(n_sources):
         if idx == 0:
@@ -774,8 +776,8 @@ def build_sky_model(
         else:
             # on-sky offsets, so the RA spread does not grow as 1/cos(dec)
             position = reference.spherical_offsets_by(
-                np.random.uniform(-1.0, 1.0) * half_width,
-                np.random.uniform(-1.0, 1.0) * half_width,
+                rng.uniform(-1.0, 1.0) * half_width,
+                rng.uniform(-1.0, 1.0) * half_width,
             )
             src = Source(
                 position.ra,
@@ -794,7 +796,12 @@ def build_sky_model(
     arr = np.array([s.to_sky_model(reduced_form=not has_polarization) for s in sources])
     sky_model.add_point_sources(arr)
     center = sky_model.get_center()
-    sky_details = {"format": "random", "n_sources": n_sources, "reference": "HCG16"}
+    sky_details = {
+        "format": "random",
+        "n_sources": n_sources,
+        "reference": "HCG16",
+        "seed": ctx.manifest.seed,
+    }
     sky_details.update(_sky_flux_details(sky_model))
     ctx.add_milestone("sky_model_loaded", "completed", details=sky_details)
     return sky_model, center
@@ -834,10 +841,15 @@ def build_observation(
     start_freq = band_low + delta_freq / 2
     last_centre = start_freq + (n_channels - 1) * delta_freq
 
-    # best observation time (culmination)
-    obs_time = source_ref_get_best_observation_time(center, telescope)
+    if obs.start_time is not None:
+        obs_time = Time(obs.start_time, scale="utc")
+        start_time_source = "config"
+    else:
+        # culmination of the phase centre on today's date
+        obs_time = source_ref_get_best_observation_time(center, telescope)
+        start_time_source = "culmination_today"
     start_time_utc = obs_time.strftime("%Y-%m-%d %H:%M:%S")
-    logger.info(f"Observation start: {start_time_utc} UTC")
+    logger.info(f"Observation start: {start_time_utc} UTC ({start_time_source})")
     n_timesteps = max(1, int(seconds / 7.997))
 
     observation = observation_module.Observation(
@@ -865,6 +877,7 @@ def build_observation(
             "channel_width_mhz": df_mhz,
             "observation_time_s": seconds,
             "start_time_utc": start_time_utc,
+            "start_time_source": start_time_source,
             "n_timesteps": n_timesteps,
             "phase_center_ra_deg": center.ra.to(u.deg).value,
             "phase_center_dec_deg": center.dec.to(u.deg).value,
@@ -999,6 +1012,7 @@ def _run_noise_injection(
             sefd_antennas=sefd_antennas,
             delta_nu_hz=delta_nu_hz,
             eta_c=config.noise_injection.eta_c,
+            random_seed=ctx.random_seed("noise"),
         )
         ctx.add_milestone(
             "noise_injection_completed",
@@ -1008,6 +1022,7 @@ def _run_noise_injection(
                 "sefd_file": str(sefd_path),
                 "eta_c": config.noise_injection.eta_c,
                 "delta_nu_hz": delta_nu_hz,
+                "seed": ctx.manifest.seed,
                 "summary": summary,
             },
         )

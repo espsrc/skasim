@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
+import numpy as np
 from pydantic import BaseModel, Field
 
 from .config import SimConfig
 from .utils import init_logger
+
+# fixed ids keep each stream's draws independent of which stages run
+_RANDOM_STREAMS = {"generated_sources": 0, "noise": 1}
 
 OutputKind = Literal[
     "visibility",
@@ -56,6 +61,8 @@ class RunManifest(BaseModel):
     completed_at: Optional[datetime] = None
     config: SimConfig
     invocation: Optional[list[str]] = None
+    # effective seed: SimConfig.seed, or one drawn at start when that is unset
+    seed: Optional[int] = None
     milestones: list[Milestone] = Field(default_factory=list)
     outputs: list[OutputRecord] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
@@ -131,6 +138,13 @@ class RunContext(BaseModel):
         """write the current manifest state to disk (overwrites)."""
         self.manifest_path.write_text(self.manifest.model_dump_json(), encoding="utf-8")
 
+    def random_seed(self, stream: str) -> int:
+        """Return the seed for one named random stream, derived from the run seed."""
+        sequence = np.random.SeedSequence(
+            self.manifest.seed, spawn_key=(_RANDOM_STREAMS[stream],)
+        )
+        return int(sequence.generate_state(1)[0])
+
     def add_milestone(self, *args, **kwargs) -> Milestone:
         """convenience: add milestone to manifest and persist to disk."""
         ms = self.manifest.add_milestone(*args, **kwargs)
@@ -159,6 +173,7 @@ def create_run_context(config: SimConfig) -> RunContext:
         started_at=datetime.now(timezone.utc),
         config=config,
         invocation=list(sys.argv) if sys.argv else None,
+        seed=config.seed if config.seed is not None else secrets.randbits(32),
     )
 
     ctx = RunContext(

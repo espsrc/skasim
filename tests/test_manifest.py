@@ -72,3 +72,31 @@ def test_default_run_id_uses_second_precision(tmp_path, monkeypatch):
 
     assert re.fullmatch(r"\d{8}_\d{6}_MEERKAT", ctx.manifest.run_id)
     assert ctx.work_dir.name == ctx.manifest.run_id
+
+
+def test_create_run_context_keeps_explicit_seed(tmp_path):
+    """An explicit seed is recorded unchanged."""
+    ctx = create_run_context(SimConfig(output_dir=str(tmp_path / "run"), seed=7))
+    assert ctx.manifest.seed == 7
+    saved = json.loads(ctx.manifest_path.read_text(encoding="utf-8"))
+    assert saved["seed"] == 7
+
+
+def test_create_run_context_draws_and_records_seed(tmp_path):
+    """Without a seed one is drawn, so the run can be replayed with it."""
+    ctx = create_run_context(SimConfig(output_dir=str(tmp_path / "run")))
+    assert isinstance(ctx.manifest.seed, int)
+    saved = json.loads(ctx.manifest_path.read_text(encoding="utf-8"))
+    assert saved["seed"] == ctx.manifest.seed
+
+
+def test_random_streams_follow_the_run_seed(tmp_path):
+    """Each stream is fixed by the run seed and independent of the others."""
+    a = create_run_context(SimConfig(output_dir=str(tmp_path / "a"), seed=7))
+    b = create_run_context(SimConfig(output_dir=str(tmp_path / "b"), seed=7))
+    c = create_run_context(SimConfig(output_dir=str(tmp_path / "c"), seed=8))
+
+    assert a.random_seed("noise") == b.random_seed("noise")
+    assert a.random_seed("generated_sources") == b.random_seed("generated_sources")
+    assert a.random_seed("noise") != a.random_seed("generated_sources")
+    assert a.random_seed("noise") != c.random_seed("noise")

@@ -443,3 +443,15 @@ def test_cli_help_has_single_canonical_surface(capsys):
         "--V",
     ):
         assert removed not in help_text
+
+
+def test_cli_seed_is_passed_through(monkeypatch):
+    """--seed reaches SimConfig.seed; without it the seed is left unset."""
+    captured = []
+    monkeypatch.setattr(skasim.pipeline, "run", lambda config: captured.append(config))
+
+    cli.main(["--flux-density", "1.0", "--seed", "42"])
+    cli.main(["--flux-density", "1.0"])
+
+    assert captured[0].seed == 42
+    assert captured[1].seed is None

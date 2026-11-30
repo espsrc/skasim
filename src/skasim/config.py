@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal, Optional, Union
 
@@ -16,6 +16,7 @@ from .image_geometry import (
 )
 
 # spectral-grid defaults (used when all three are omitted)
+_REMOVED_PHASE_CENTRE_FIELDS = ("phase_center_ra_deg", "phase_center_dec_deg")
 _DEFAULT_BW_MHZ = 100.0
 _DEFAULT_NCH = 8
 _DEFAULT_DF_MHZ = 12.5
@@ -280,9 +281,32 @@ class ObsConfig(BaseModel):
     n_channels: Optional[int] = Field(default=None, ge=1)
     channel_width_mhz: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     observation_time_s: int = Field(600, gt=0)
-    phase_center_ra_deg: Optional[float] = None
-    phase_center_dec_deg: Optional[float] = None
+    # UTC start of the observation; a timezone-aware value is converted to UTC
     start_time: Optional[datetime] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_phase_centre_fields(cls, data):
+        # these fields were accepted but never used; SimConfig.center sets the
+        # phase centre. Null values from older configs still load.
+        if isinstance(data, dict):
+            for key in _REMOVED_PHASE_CENTRE_FIELDS:
+                if key in data and data[key] is not None:
+                    raise ValueError(
+                        f"{key} is no longer supported; set the phase centre with "
+                        'the top-level "center" field (e.g. "10h01m35s 2d41m41s")'
+                    )
+            data = {
+                k: v for k, v in data.items() if k not in _REMOVED_PHASE_CENTRE_FIELDS
+            }
+        return data
+
+    @field_validator("start_time")
+    @classmethod
+    def _start_time_as_naive_utc(cls, value):
+        if value is not None and value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
 
     @model_validator(mode="after")
     def _resolve_spectral_grid(self):
@@ -487,6 +511,9 @@ class SimConfig(BaseModel):
 
     # field center string
     center: Optional[str] = None
+
+    # seed for generated sources and noise; drawn and recorded when unset
+    seed: Optional[int] = Field(default=None, ge=0)
 
     # noise / rms
     rms: bool = False

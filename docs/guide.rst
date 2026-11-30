@@ -19,9 +19,7 @@ and output settings in one validated document.
        "frequency_mhz": 1300,
        "bandwidth_mhz": 770,
        "n_channels": 64,
-       "observation_time_s": 600,
-       "phase_center_ra_deg": 0.0,
-       "phase_center_dec_deg": -30.0
+       "observation_time_s": 600
      },
      "imaging": [
        {"tag": "dirty", "imager": "oskar-dirty", "pixels": 1024},
@@ -66,6 +64,10 @@ Top-level run settings:
   Generated point-source mode (used when no explicit sky model is supplied).
 - ``center`` (Optional[str]): Field centre as a sexagesimal string
   (e.g. ``"10h01m35.1s 2d41m41s"``). Overrides the sky-model-derived centre.
+- ``seed`` (Optional[int], CLI ``--seed``): Seed for the random positions of
+  generated sources and for injected noise. When omitted, a seed is drawn at
+  the start of the run. The effective seed is recorded as ``seed`` in the run
+  manifest and shown in the weblog; pass it back to reproduce the run.
 - ``rms`` / ``rms_value`` / ``rms_sigma`` (legacy noise toggle): Simple noise flag
   and level in Jy.
 - ``noise_rms_start`` / ``noise_rms_end`` (Optional[float]): OSKAR station-noise
@@ -98,10 +100,15 @@ Observation parameters passed to Karabo:
   the lower band edge (``frequency_mhz - bandwidth_mhz / 2``) must be above
   0 MHz.
 - ``observation_time_s`` (int, default 600): Total observing duration in seconds.
-- ``phase_center_ra_deg`` / ``phase_center_dec_deg`` (Optional[float]): Phase
-  centre in degrees. When omitted, the sky model centre is used.
-- ``start_time`` (Optional[datetime]): Observation start time. Defaults to the
-  source culmination time computed by the pipeline.
+- ``start_time`` (Optional[datetime]): Observation start time in UTC (a value
+  with a timezone offset is converted to UTC). When omitted, the observation
+  starts when the phase centre culminates on the day of the run, so runs on
+  different days have different timestamps. The ``observation_configured``
+  milestone records the start time and ``start_time_source``
+  (``config`` or ``culmination_today``).
+- ``phase_center_ra_deg`` / ``phase_center_dec_deg``: no longer supported. Set
+  the phase centre with the top-level ``center`` field. A config that sets
+  them to a value is rejected; ``null`` values are ignored.
 
 ``ImgConfig``
 ~~~~~~~~~~~~~
@@ -412,8 +419,8 @@ Noise is injected after all sky models have been predicted into the
 visibilities and before imaging. The ``WEIGHT`` and ``SIGMA`` columns, and
 ``WEIGHT_SPECTRUM`` if present, are rewritten as :math:`1/\sigma_{pq}^2` and
 :math:`\sigma_{pq}`, so imagers that use the MS weights (such as WSClean)
-weight each baseline by its real noise level. The noise is not seeded, so
-every run draws a different realization. The
+weight each baseline by its real noise level. The noise is drawn from the
+run ``seed``, so the same seed reproduces the same realization. The
 ``noise_injection_completed`` milestone in the run manifest records the
 minimum, maximum and mean :math:`\sigma_{pq}`.
 

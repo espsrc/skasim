@@ -891,3 +891,17 @@ def test_weblog_tab_tags_do_not_reach_javascript(tmp_path):
 
     assert "showTab('" not in html
     assert 'data-tag="x&#39;);alert(1);x(&#39;"' in html
+
+
+def test_weblog_shows_run_seed(tmp_path):
+    """The run seed is shown in the summary, so the run can be replayed."""
+    manifest = RunManifest(
+        run_id="seeded",
+        started_at=datetime(2026, 5, 22, 17, 30, 0, tzinfo=timezone.utc),
+        config=SimConfig(),
+        seed=1234567,
+    )
+
+    html = render_weblog(manifest, tmp_path)
+
+    assert "seed 1234567" in html

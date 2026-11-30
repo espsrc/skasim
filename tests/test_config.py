@@ -1,5 +1,7 @@
 """tests/test_config.py"""
 
+from datetime import datetime
+
 import pytest
 from pydantic import ValidationError
 
@@ -27,8 +29,6 @@ def test_obs_config_defaults():
     assert obs.n_channels == 8  # default resolved
     assert obs.channel_width_mhz == 12.5
     assert obs.observation_time_s == 600
-    assert obs.phase_center_ra_deg is None
-    assert obs.phase_center_dec_deg is None
     assert obs.start_time is None
 
 
@@ -39,16 +39,12 @@ def test_obs_config_custom_values():
         bandwidth_mhz=200.0,
         n_channels=16,
         observation_time_s=3600,
-        phase_center_ra_deg=150.0,
-        phase_center_dec_deg=2.5,
     )
     assert obs.frequency_mhz == pytest.approx(1420.0)
     assert obs.bandwidth_mhz == pytest.approx(200.0)
     assert obs.n_channels == 16
     assert obs.channel_width_mhz == pytest.approx(12.5)  # derived
     assert obs.observation_time_s == 3600
-    assert obs.phase_center_ra_deg == pytest.approx(150.0)
-    assert obs.phase_center_dec_deg == pytest.approx(2.5)
 
 
 @pytest.mark.parametrize("bad_observation_time_s", [0, -1, -100])
@@ -814,3 +810,34 @@ def test_noise_injection_reports_missing_sefd_file(tmp_path):
     missing = tmp_path / "missing_sefd.json"
     with pytest.raises(ValidationError, match="SEFD file does not exist"):
         SimConfig(noise_injection={"enabled": True, "sefd_file": str(missing)})
+
+
+@pytest.mark.parametrize("field", ["phase_center_ra_deg", "phase_center_dec_deg"])
+def test_obs_config_rejects_phase_centre_fields(field):
+    """The unused phase-centre fields fail with a pointer to ``center``."""
+    with pytest.raises(
+        ValidationError, match=f"{field} is no longer supported.*center"
+    ):
+        ObsConfig(**{field: 10.0})
+
+
+def test_obs_config_ignores_null_phase_centre_fields():
+    """Older configs with null phase-centre fields still load."""
+    obs = ObsConfig.model_validate(
+        {"phase_center_ra_deg": None, "phase_center_dec_deg": None}
+    )
+    assert "phase_center_ra_deg" not in obs.model_dump()
+
+
+def test_obs_config_start_time_is_stored_as_utc():
+    """A start time with an offset is converted to naive UTC."""
+    obs = ObsConfig.model_validate({"start_time": "2026-03-01T14:30:00+02:00"})
+    assert obs.start_time == datetime(2026, 3, 1, 12, 30, 0)
+
+
+def test_sim_config_seed_defaults_to_none_and_rejects_negative():
+    """The seed is optional and must be non-negative."""
+    assert SimConfig().seed is None
+    assert SimConfig(seed=7).seed == 7
+    with pytest.raises(ValidationError):
+        SimConfig(seed=-1)

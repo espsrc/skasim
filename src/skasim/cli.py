@@ -280,6 +280,12 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     advanced = p.add_argument_group("advanced")
     advanced.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Seed for generated sources and noise; drawn and recorded when omitted",
+    )
+    advanced.add_argument(
         "--rms", action="store_true", default=False, help="Enable noise"
     )
     advanced.add_argument(
@@ -560,6 +566,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         "column_mapping": args.column_mapping,
         "flux_scale": args.flux_scale,
         "center": args.center,
+        "seed": args.seed,
         "rms": args.rms,
         "rms_value": args.rms_value,
         "rms_sigma": args.rms_sigma,
