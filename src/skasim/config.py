@@ -246,11 +246,12 @@ ModelEntry = Annotated[
 
 
 class NoiseInjectionConfig(BaseModel):
-    """Realistic thermal-noise injection parameters.
+    """Realistic thermal-noise injection parameters (experimental).
 
     When enabled, OSKAR simulates without noise and this module injects
     per-baseline Gaussian noise computed from per-antenna SEFDs using the
-    radiometer equation (Radcliffe et al. 2024, eq. 1).
+    radiometer equation (Radcliffe et al. 2024, eq. 1). The user supplies the
+    SEFD table. The feature is experimental and will be contributed to Karabo.
     """
 
     model_config = ConfigDict(extra="forbid")

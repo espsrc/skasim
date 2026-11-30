@@ -389,10 +389,28 @@ SEFD-Based Noise Injection (Experimental)
 -----------------------------------------
 
 .. warning::
-   SEFD-based noise injection is a temporary, experimental feature. It will be
-   contributed to Karabo and is not meant to stay in ``skasim``. Expect the
-   ``noise_injection`` block and the SEFD tables in ``data/sefd/`` to change or
-   be removed once Karabo provides this feature.
+   **Experimental in skasim 1.0.** SEFD-based noise injection is not part of
+   the validated 1.0 feature set:
+
+   - **You supply the SEFD tables.** skasim does not ship SEFD data in the
+     wheel or the Docker image, and does not check that a table matches the
+     telescope, band or array layout you simulate. The tables in ``data/sefd/``
+     of the repository are unvalidated examples; check the values against the
+     current telescope specifications before relying on them.
+   - **It is only unit-tested.** The tests check the radiometer equation, the
+     injected noise level and the ``WEIGHT``/``SIGMA`` rewrite on an in-memory
+     stand-in for the measurement set. Injection into a real measurement set
+     and the resulting image noise have not been verified.
+   - **It will move to Karabo.** The implementation will be contributed to
+     Karabo, and skasim will then use it from there. Expect the
+     ``noise_injection`` block to change or be removed when that happens.
+
+   For noise that is part of the validated pipeline, use OSKAR's station-noise
+   model (``rms`` / ``noise_rms_start``). Each run with noise injection
+   enabled logs a warning and records ``experimental: true`` in the
+   ``noise_injection_completed`` milestone.
+
+**How it works.**
 
 Instead of OSKAR's station-noise model (``rms`` / ``noise_rms_start``), the
 pipeline can simulate noiselessly and then add thermal noise to the ``DATA``
@@ -434,9 +452,9 @@ minimum, maximum and mean :math:`\sigma_{pq}`.
 
 - ``enabled`` (bool, default ``false``): Turn noise injection on. It cannot be
   combined with OSKAR noise (``rms`` or ``noise_rms_start``).
-- ``sefd_file`` (Optional[str]): Path to an SEFD table. Required when
-  ``enabled`` is ``true``. Relative paths are resolved from the directory
-  ``skasim`` runs in.
+- ``sefd_file`` (Optional[str]): Path to an SEFD table that you provide.
+  Required when ``enabled`` is ``true``. Relative paths are resolved from the
+  directory ``skasim`` runs in.
 - ``eta_c`` (float, default 0.88): System (correlator) efficiency
   :math:`\eta_c`.
 
@@ -477,8 +495,10 @@ antenna index *i*, so the order must match the station order of the
 telescope model. Names are not checked against the MS ``ANTENNA`` table. The
 run fails if the MS refers to more antennas than the file lists.
 
-**Bundled tables** (in ``data/sefd/`` of the repository; the Docker image does
-not include them, so mount the file into the container):
+**Example tables.** The repository's ``data/sefd/`` directory holds example
+tables. They are not installed with the package or included in the Docker
+image (mount your table into the container), and their values are not
+validated:
 
 - ``ska-mid-aastar-band1-sefd.json``, ``ska-mid-aastar-band2-sefd.json``,
   ``ska-mid-aastar-band5a-sefd.json``, ``ska-mid-aastar-band5b-sefd.json``:

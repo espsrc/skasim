@@ -1,5 +1,8 @@
 """Realistic thermal-noise injection into measurement-set visibilities.
 
+Experimental: not part of the validated 1.0 feature set. The user supplies the
+SEFD table, and the implementation will be contributed to Karabo.
+
 Implements the radiometer equation from Radcliffe et al. (2024), MNRAS 527, 942:
     sigma_pq = (1/eta_c) * sqrt(SEFD_p * SEFD_q / (2 * t_int * delta_nu))
 

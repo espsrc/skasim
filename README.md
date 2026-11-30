@@ -25,6 +25,7 @@ Sky Model ──> OSKAR simulation ──> visibilities.MS ──> Image (OSKAR 
 - **Multi-imaging passes** — run several imager/tag combinations from a single visibility set
 - **Two imaging pathways** — fast dirty imaging via OSKAR, or cleaned imaging via the external WSClean binary
 - **Run records** — every run writes a structured manifest and an always-on weblog, including failed runs
+- **SEFD-based noise injection (experimental)** — per-baseline thermal noise from a user-supplied SEFD table; not validated for 1.0 and to be contributed to Karabo
 
 ---
 
