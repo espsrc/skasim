@@ -415,7 +415,7 @@
     {% if imaging_tabs | length > 1 %}
     <div class="tab-buttons">
       {% for tab in imaging_tabs %}
-      <button id="btn-{{ tab.tag }}" class="tab-button{% if loop.first %} active{% endif %}" onclick="showTab('{{ tab.tag }}')">{{ tab.tag }}</button>
+      <button id="btn-{{ tab.tag }}" class="tab-button{% if loop.first %} active{% endif %}" data-tag="{{ tab.tag }}" onclick="showTab(this.dataset.tag)">{{ tab.tag }}</button>
       {% endfor %}
     </div>
     {% endif %}

@@ -1412,8 +1412,8 @@ def test_weblog_has_tabs_for_multiple_tags(tmp_path, monkeypatch):
         assert 'class="tab-buttons"' in html
         assert "tagA" in html
         assert "tagB" in html
-        assert "showTab('tagA')" in html
-        assert "showTab('tagB')" in html
+        assert 'data-tag="tagA"' in html
+        assert 'data-tag="tagB"' in html
     finally:
         os.chdir(old_cwd)
 
