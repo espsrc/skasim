@@ -41,6 +41,7 @@ from skasim.loaders.image_models import (
 )
 from skasim.loaders.image_models.casa_interop import (
     _spectral_axis_number,
+    run_casa_exportfits,
     run_casa_script,
     run_casa_set_spectral_coordinate,
 )
@@ -697,6 +698,55 @@ def test_inject_image_models_runs_casa_taylor_terms(tmp_path, monkeypatch):
     assert calls[2]["reffreq"] == "700000000.0Hz"
     assert calls[3]["merged"] == tmp_path / "visibilities.MS"
     assert ctx.manifest.milestones[-1].name == "image_injection_completed"
+
+
+def test_run_casa_exportfits_runs_in_process(tmp_path, monkeypatch):
+    """exportfits uses importable casatasks and needs no casa executable."""
+    casatasks = ModuleType("casatasks")
+    casatasks.exportfits = MagicMock()
+    monkeypatch.setitem(sys.modules, "casatasks", casatasks)
+
+    def no_casa():
+        raise RuntimeError("no casa executable")
+
+    monkeypatch.setattr(
+        "skasim.loaders.image_models.casa_interop.require_casa_executable", no_casa
+    )
+
+    run_casa_exportfits(tmp_path, tmp_path / "m.tt0.image", tmp_path / "m.fits")
+
+    casatasks.exportfits.assert_called_once_with(
+        imagename=str(tmp_path / "m.tt0.image"),
+        fitsimage=str(tmp_path / "m.fits"),
+        overwrite=True,
+    )
+    assert not (tmp_path / "skasim_casa_exportfits.py").exists()
+
+
+def test_run_casa_exportfits_uses_batch_fallback(tmp_path, monkeypatch):
+    """Without casatasks, exportfits runs through a CASA batch script."""
+    monkeypatch.setitem(sys.modules, "casatasks", None)
+    calls = []
+
+    class Result:
+        returncode = 0
+        stdout = "ok"
+
+    monkeypatch.setattr(
+        "skasim.loaders.image_models.casa_interop.require_casa_executable",
+        lambda: Path("/opt/casa/bin/casa"),
+    )
+    monkeypatch.setattr(
+        "skasim.loaders.image_models.casa_interop.subprocess.run",
+        lambda command, **kwargs: calls.append(command) or Result(),
+    )
+
+    run_casa_exportfits(tmp_path, tmp_path / "m.tt0.image", tmp_path / "m.fits")
+
+    script = (tmp_path / "skasim_casa_exportfits.py").read_text(encoding="utf-8")
+    assert "exportfits(imagename=" in script
+    assert "raise RuntimeError" in script
+    assert calls[0][0] == "/opt/casa/bin/casa"
 
 
 def test_run_casa_importfits_uses_batch_fallback(tmp_path, monkeypatch):
