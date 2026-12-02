@@ -1089,6 +1089,51 @@ def test_inject_static_stokes_i_runs_wsclean_predict_and_merges(tmp_path, monkey
     assert outputs[0].metadata["model_type"] == "static_stokes_maps"
 
 
+def test_inject_records_sky_model_paths_relative_to_run_dir(tmp_path, monkeypatch):
+    """Recorded sky_model paths keep their subdirectory and exist in the run."""
+    image_path = _write_static_stokes_image(tmp_path, shape=(64, 64))
+    cfg = SimConfig(
+        output_dir=str(tmp_path / "run"),
+        models=[
+            StaticStokesMapsModelEntry(
+                type="static_stokes_maps", stokes_i=str(image_path)
+            )
+        ],
+        observation=ObsConfig(
+            frequency_mhz=700.0,
+            bandwidth_mhz=100.0,
+            n_channels=2,
+            observation_time_s=1,
+        ),
+        imaging=[ImgConfig(pixels=64, imager="wsclean")],
+    )
+    ctx = create_run_context(cfg)
+    model_dir = ctx.work_dir / "model_entry_01_static_stokes_models"
+    model_dir.mkdir()
+    model_paths = [
+        model_dir / f"model_entry_01_static_stokes-{i:04d}-model.fits" for i in (0, 1)
+    ]
+    for path in model_paths:
+        path.write_bytes(b"")
+
+    monkeypatch.setattr(
+        "skasim.loaders.wsclean_predict.inject_static_stokes_i_with_wsclean_predict",
+        lambda *args, **kwargs: {"model_paths": [str(p) for p in model_paths]},
+    )
+    monkeypatch.setattr(
+        "skasim.loaders.image_models.merge_model_data_into_data",
+        lambda visibility_path: None,
+    )
+
+    inject_image_models(ctx, visibility_path=Path("fake.ms"))
+
+    (output,) = [o for o in ctx.manifest.outputs if o.kind == "sky_model"]
+    expected = [str(p.relative_to(ctx.work_dir)) for p in model_paths]
+    assert output.path == expected[0]
+    assert (ctx.work_dir / output.path).exists()
+    assert output.metadata["all_model_paths"] == expected
+
+
 def test_inject_static_stokes_i_generates_per_channel_fits(tmp_path, monkeypatch):
     """The real injection function writes one FITS per channel."""
     image_path = _write_static_stokes_image(tmp_path, shape=(64, 64))

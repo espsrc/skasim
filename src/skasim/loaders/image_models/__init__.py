@@ -267,16 +267,17 @@ def _record_injection(
     reffreq: str = "",
 ) -> None:
     """Record a sky_model output and image_model_injected milestone."""
+    recorded = [_run_relative(ctx, path) for path in model_paths]
     ctx.manifest.add_output(
         "sky_model",
-        model_paths[0].name if model_paths else report.get("prefix", "model"),
+        recorded[0] if recorded else report.get("prefix", "model"),
         role="casa_model_image",
         metadata={
             "model_entry_index": index,
             "model_type": entry.type,
             "nterms": nterms,
             "reffreq": reffreq,
-            "all_model_paths": [path.name for path in model_paths],
+            "all_model_paths": recorded,
         },
     )
     ctx.add_milestone(
@@ -289,6 +290,15 @@ def _record_injection(
             **report,
         },
     )
+
+
+def _run_relative(ctx: RunContext, path: Path) -> str:
+    """Return a path relative to the run directory, or absolute if outside it."""
+    resolved = Path(path).resolve()
+    try:
+        return str(resolved.relative_to(ctx.work_dir.resolve()))
+    except ValueError:
+        return str(resolved)
 
 
 __all__ = [
