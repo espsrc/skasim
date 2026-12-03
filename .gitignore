@@ -200,3 +200,6 @@ analysis/
 *.bak
 fits**
 **.mod
+
+# end-to-end validation outputs
+validation-runs/
