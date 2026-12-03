@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal, Optional, Union
 
@@ -14,6 +14,9 @@ from .image_geometry import (
     resolve_image_geometry,
     validate_geometry_triplet,
 )
+from .utils import parse_center_string
+
+_REMOVED_PHASE_CENTRE_FIELDS = ("phase_center_ra_deg", "phase_center_dec_deg")
 
 # spectral-grid defaults (used when all three are omitted)
 _DEFAULT_BW_MHZ = 100.0
@@ -243,11 +246,12 @@ ModelEntry = Annotated[
 
 
 class NoiseInjectionConfig(BaseModel):
-    """Realistic thermal-noise injection parameters.
+    """Realistic thermal-noise injection parameters (experimental).
 
     When enabled, OSKAR simulates without noise and this module injects
     per-baseline Gaussian noise computed from per-antenna SEFDs using the
-    radiometer equation (Radcliffe et al. 2024, eq. 1).
+    radiometer equation (Radcliffe et al. 2024, eq. 1). The user supplies the
+    SEFD table. The feature is experimental and will be contributed to Karabo.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -275,14 +279,37 @@ class ObsConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    frequency_mhz: float = Field(700.0, gt=0)
-    bandwidth_mhz: Optional[float] = Field(default=None)
-    n_channels: Optional[int] = Field(default=None)
-    channel_width_mhz: Optional[float] = Field(default=None)
+    frequency_mhz: float = Field(700.0, gt=0, allow_inf_nan=False)
+    bandwidth_mhz: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    n_channels: Optional[int] = Field(default=None, ge=1)
+    channel_width_mhz: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     observation_time_s: int = Field(600, gt=0)
-    phase_center_ra_deg: Optional[float] = None
-    phase_center_dec_deg: Optional[float] = None
+    # UTC start of the observation; a timezone-aware value is converted to UTC
     start_time: Optional[datetime] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_phase_centre_fields(cls, data):
+        # these fields were accepted but never used; SimConfig.center sets the
+        # phase centre. Null values from older configs still load.
+        if isinstance(data, dict):
+            for key in _REMOVED_PHASE_CENTRE_FIELDS:
+                if key in data and data[key] is not None:
+                    raise ValueError(
+                        f"{key} is no longer supported; set the phase centre with "
+                        'the top-level "center" field (e.g. "10h01m35s 2d41m41s")'
+                    )
+            data = {
+                k: v for k, v in data.items() if k not in _REMOVED_PHASE_CENTRE_FIELDS
+            }
+        return data
+
+    @field_validator("start_time")
+    @classmethod
+    def _start_time_as_naive_utc(cls, value):
+        if value is not None and value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
 
     @model_validator(mode="after")
     def _resolve_spectral_grid(self):
@@ -296,23 +323,18 @@ class ObsConfig(BaseModel):
             self.bandwidth_mhz = _DEFAULT_BW_MHZ
             self.n_channels = _DEFAULT_NCH
             self.channel_width_mhz = _DEFAULT_DF_MHZ
-            return self
-
-        if defined == 1:
+        elif defined == 1:
             raise ValueError(
                 "at least two of bandwidth_mhz, n_channels, channel_width_mhz are required"
             )
-
-        if defined == 3:
+        elif defined == 3:
             # all provided — tolerate if mathematically consistent
             if abs(bw - nch * df) > 1e-6:
                 raise ValueError(
                     f"inconsistent grid: {bw=} ≠ {nch} × {df} = {nch * df}"
                 )
-            return self
-
         # two provided, derive the third
-        if bw is None:
+        elif bw is None:
             self.bandwidth_mhz = nch * df
         elif nch is None:
             self.n_channels = max(1, round(bw / df))
@@ -320,6 +342,13 @@ class ObsConfig(BaseModel):
         else:  # df is None
             self.channel_width_mhz = bw / nch
 
+        lower_edge_mhz = self.frequency_mhz - self.bandwidth_mhz / 2.0
+        if lower_edge_mhz <= 0:
+            raise ValueError(
+                f"lower band edge must be above 0 MHz, got {lower_edge_mhz:g} MHz "
+                f"(frequency_mhz={self.frequency_mhz:g}, "
+                f"bandwidth_mhz={self.bandwidth_mhz:g})"
+            )
         return self
 
 
@@ -486,6 +515,9 @@ class SimConfig(BaseModel):
     # field center string
     center: Optional[str] = None
 
+    # seed for generated sources and noise; drawn and recorded when unset
+    seed: Optional[int] = Field(default=None, ge=0)
+
     # noise / rms
     rms: bool = False
     rms_value: float = 0.0
@@ -574,6 +606,27 @@ class SimConfig(BaseModel):
     @classmethod
     def _normalise_catalog(cls, value):
         return _normalise_catalog_value(value)
+
+    @field_validator("center")
+    @classmethod
+    def _center_must_parse(cls, value: Optional[str]) -> Optional[str]:
+        # fail at load time rather than after the telescope and sky are built;
+        # the string itself is kept as given
+        if value is not None:
+            parse_center_string(value)
+        return value
+
+    @field_validator("fits_image")
+    @classmethod
+    def _warn_deprecated_fits_image(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None:
+            warnings.warn(
+                "fits_image is deprecated and will be removed in a future release; "
+                "use a static_stokes_maps model entry instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+        return value
 
     @model_validator(mode="after")
     def _validate_one_sky_model_source(self):

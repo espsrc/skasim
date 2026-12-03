@@ -134,6 +134,110 @@ def test_flux_density_sets_generated_source_flux_jy(monkeypatch):
     assert captured[0].source_flux_jy == [1.0, 5.0, 10.0]
 
 
+def test_cli_observation_defaults_match_config_defaults(monkeypatch):
+    """Without observation flags the CLI uses the ObsConfig defaults.
+
+    The CLI used to default to a 10 s observation while a config file
+    defaulted to 600 s, so the same run differed by entry point.
+    """
+    captured = []
+    monkeypatch.setattr(skasim.pipeline, "run", lambda config: captured.append(config))
+
+    cli.main(["--flux-density", "1.0"])
+
+    assert captured[0].observation == ObsConfig()
+    assert captured[0].observation.observation_time_s == 600
+
+
+def test_cli_observation_flags_are_passed_through(monkeypatch):
+    """Explicit observation flags still reach the config."""
+    captured = []
+    monkeypatch.setattr(skasim.pipeline, "run", lambda config: captured.append(config))
+
+    cli.main(
+        [
+            "--flux-density",
+            "1.0",
+            "--observation-time",
+            "10",
+            "--frequency-mhz",
+            "1400",
+            "--bandwidth-mhz",
+            "64",
+            "--n-channels",
+            "4",
+        ]
+    )
+
+    obs = captured[0].observation
+    assert obs.observation_time_s == 10
+    assert obs.frequency_mhz == 1400.0
+    assert obs.bandwidth_mhz == 64.0
+    assert obs.n_channels == 4
+    assert obs.channel_width_mhz == 16.0
+
+
+@pytest.mark.parametrize(
+    "other_args",
+    [
+        ["--model", "sky.json"],
+        ["--catalog", "GLEAM"],
+        [
+            "--continuum-stokes-i",
+            "i.fits",
+            "--continuum-alpha",
+            "alpha.fits",
+            "--reference-frequency-hz",
+            "1.4e9",
+        ],
+    ],
+    ids=["model", "catalog", "continuum"],
+)
+def test_fits_image_with_another_sky_source_is_rejected(
+    monkeypatch, capsys, tmp_path, other_args
+):
+    """--fits-image plus another sky source fails instead of being dropped."""
+    monkeypatch.chdir(tmp_path)
+    for name in ("image.fits", "sky.json", "i.fits", "alpha.fits"):
+        (tmp_path / name).write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        skasim.pipeline, "run", lambda config: pytest.fail("pipeline must not run")
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["--fits-image", "image.fits", *other_args])
+
+    assert excinfo.value.code == 2
+    assert "--fits-image cannot be combined" in capsys.readouterr().err
+
+
+def test_fits_image_alone_reaches_config_with_deprecation_warning(
+    monkeypatch, tmp_path
+):
+    """--fits-image on its own still works, but is deprecated."""
+    captured = []
+    monkeypatch.setattr(skasim.pipeline, "run", lambda config: captured.append(config))
+    image = tmp_path / "image.fits"
+    image.write_text("", encoding="utf-8")
+
+    with pytest.warns(DeprecationWarning, match="fits_image is deprecated"):
+        cli.main(["--fits-image", str(image)])
+
+    assert captured[0].fits_image == str(image)
+    assert captured[0].models == []
+
+
+def test_flux_scale_reaches_catalog_model_entry(monkeypatch):
+    """--flux-scale applies to a built-in catalogue, not only to --model files."""
+    captured = []
+    monkeypatch.setattr(skasim.pipeline, "run", lambda config: captured.append(config))
+
+    cli.main(["--catalog", "GLEAM", "--flux-scale", "2.0"])
+
+    assert captured[0].models[0].catalog == "GLEAM"
+    assert captured[0].models[0].flux_scale == 2.0
+
+
 def test_generated_source_stokes_flags(monkeypatch):
     """--stokes-q/u/v define generated source polarization values."""
     captured = []
@@ -339,3 +443,15 @@ def test_cli_help_has_single_canonical_surface(capsys):
         "--V",
     ):
         assert removed not in help_text
+
+
+def test_cli_seed_is_passed_through(monkeypatch):
+    """--seed reaches SimConfig.seed; without it the seed is left unset."""
+    captured = []
+    monkeypatch.setattr(skasim.pipeline, "run", lambda config: captured.append(config))
+
+    cli.main(["--flux-density", "1.0", "--seed", "42"])
+    cli.main(["--flux-density", "1.0"])
+
+    assert captured[0].seed == 42
+    assert captured[1].seed is None

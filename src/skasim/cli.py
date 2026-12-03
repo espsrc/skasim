@@ -111,7 +111,10 @@ def main(argv: Optional[List[str]] = None) -> None:
         dest="fits_image",
         type=str,
         default=None,
-        help="FITS image file (2D continuum image)",
+        help=(
+            "FITS image file (2D continuum image). Deprecated: use a "
+            "static_stokes_maps model entry in a config file."
+        ),
     )
     sky.add_argument(
         "--catalog",
@@ -215,7 +218,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         metavar="SECONDS",
         type=int,
         default=argparse.SUPPRESS,
-        help="Observation duration in seconds",
+        help="Observation duration in seconds (default: 600)",
     )
 
     imaging = p.add_argument_group("image product")
@@ -272,10 +275,18 @@ def main(argv: Optional[List[str]] = None) -> None:
         help="Exact output directory; defaults to YYYYMMDD_HHMMSS_<telescope>",
     )
     outputs.add_argument(
-        "--overwrite", action="store_true", help="Overwrite existing outputs"
+        "--overwrite",
+        action="store_true",
+        help="Replace a previous skasim run in the output directory",
     )
 
     advanced = p.add_argument_group("advanced")
+    advanced.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Seed for generated sources and noise; drawn and recorded when omitted",
+    )
     advanced.add_argument(
         "--rms", action="store_true", default=False, help="Enable noise"
     )
@@ -301,7 +312,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         "--flux-scale",
         type=float,
         default=1.0,
-        help="Scale file-backed Stokes I flux density",
+        help="Scale Stokes I, Q, U and V of the --model or --catalog sky model",
     )
     advanced.add_argument(
         "--column-mapping",
@@ -478,13 +489,16 @@ def main(argv: Optional[List[str]] = None) -> None:
         sys.exit(0)
 
     # map CLI args to SimConfig
-    obs = ObsConfig(
-        frequency_mhz=getattr(args, "frequency_mhz", 700.0),
-        bandwidth_mhz=getattr(args, "bandwidth_mhz", None),
-        n_channels=getattr(args, "n_channels", None),
-        channel_width_mhz=getattr(args, "channel_width_mhz", None),
-        observation_time_s=getattr(args, "observation_time_s", 10),
+    # pass only the flags given, so unset values take the ObsConfig defaults
+    # and the CLI and config-file entry points agree
+    obs_fields = (
+        "frequency_mhz",
+        "bandwidth_mhz",
+        "n_channels",
+        "channel_width_mhz",
+        "observation_time_s",
     )
+    obs = ObsConfig(**{f: getattr(args, f) for f in obs_fields if hasattr(args, f)})
 
     fov_deg = None
     if args.fov:
@@ -524,6 +538,7 @@ def main(argv: Optional[List[str]] = None) -> None:
             {
                 "type": "component_sky_model",
                 "catalog": args.catalog,
+                "flux_scale": args.flux_scale,
             }
         )
     continuum_fields = (
@@ -553,6 +568,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         "column_mapping": args.column_mapping,
         "flux_scale": args.flux_scale,
         "center": args.center,
+        "seed": args.seed,
         "rms": args.rms,
         "rms_value": args.rms_value,
         "rms_sigma": args.rms_sigma,
@@ -566,6 +582,12 @@ def main(argv: Optional[List[str]] = None) -> None:
         "shadems_command": args.shadems_command,
         "uv_coverage_canvas_size": args.uv_coverage_canvas_size,
     }
+    if model_entries and args.fits_image is not None:
+        # fits_image is a legacy field and cannot sit beside typed models
+        p.error(
+            "--fits-image cannot be combined with --model, --catalog, or "
+            "--continuum-* options; provide one sky model source per run."
+        )
     if model_entries:
         config_kwargs["models"] = model_entries
     else:

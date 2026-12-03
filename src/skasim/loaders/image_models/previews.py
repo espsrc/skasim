@@ -619,7 +619,6 @@ _COMPOSITION_COLORS = ("#66c2a5", "#fc8d62", "#8da0cb", "#e78ac3", "#a6d854")
 _COMPOSITION_STYLES = ("-", "--", "-.", ":", (0, (5, 1, 1, 1)))
 
 
-
 _COMPOSITION_TYPE_LABELS = {
     "continuum_i_alpha": r"continuum $I,\,\alpha$",
     "static_stokes_maps": "Stokes maps",
@@ -801,9 +800,7 @@ def write_sky_composition_preview(
             linewidth=1.0 if is_cube else 1.4,
             zorder=2,
         )
-        extent = max(
-            extent, float(np.max(np.abs(east))), float(np.max(np.abs(north)))
-        )
+        extent = max(extent, float(np.max(np.abs(east))), float(np.max(np.abs(north))))
         handles.append(
             Line2D(
                 [],

@@ -41,6 +41,7 @@ from skasim.loaders.image_models import (
 )
 from skasim.loaders.image_models.casa_interop import (
     _spectral_axis_number,
+    run_casa_exportfits,
     run_casa_script,
     run_casa_set_spectral_coordinate,
 )
@@ -699,6 +700,55 @@ def test_inject_image_models_runs_casa_taylor_terms(tmp_path, monkeypatch):
     assert ctx.manifest.milestones[-1].name == "image_injection_completed"
 
 
+def test_run_casa_exportfits_runs_in_process(tmp_path, monkeypatch):
+    """exportfits uses importable casatasks and needs no casa executable."""
+    casatasks = ModuleType("casatasks")
+    casatasks.exportfits = MagicMock()
+    monkeypatch.setitem(sys.modules, "casatasks", casatasks)
+
+    def no_casa():
+        raise RuntimeError("no casa executable")
+
+    monkeypatch.setattr(
+        "skasim.loaders.image_models.casa_interop.require_casa_executable", no_casa
+    )
+
+    run_casa_exportfits(tmp_path, tmp_path / "m.tt0.image", tmp_path / "m.fits")
+
+    casatasks.exportfits.assert_called_once_with(
+        imagename=str(tmp_path / "m.tt0.image"),
+        fitsimage=str(tmp_path / "m.fits"),
+        overwrite=True,
+    )
+    assert not (tmp_path / "skasim_casa_exportfits.py").exists()
+
+
+def test_run_casa_exportfits_uses_batch_fallback(tmp_path, monkeypatch):
+    """Without casatasks, exportfits runs through a CASA batch script."""
+    monkeypatch.setitem(sys.modules, "casatasks", None)
+    calls = []
+
+    class Result:
+        returncode = 0
+        stdout = "ok"
+
+    monkeypatch.setattr(
+        "skasim.loaders.image_models.casa_interop.require_casa_executable",
+        lambda: Path("/opt/casa/bin/casa"),
+    )
+    monkeypatch.setattr(
+        "skasim.loaders.image_models.casa_interop.subprocess.run",
+        lambda command, **kwargs: calls.append(command) or Result(),
+    )
+
+    run_casa_exportfits(tmp_path, tmp_path / "m.tt0.image", tmp_path / "m.fits")
+
+    script = (tmp_path / "skasim_casa_exportfits.py").read_text(encoding="utf-8")
+    assert "exportfits(imagename=" in script
+    assert "raise RuntimeError" in script
+    assert calls[0][0] == "/opt/casa/bin/casa"
+
+
 def test_run_casa_importfits_uses_batch_fallback(tmp_path, monkeypatch):
     """CASA importfits can run through a local CASA executable when casatasks is absent."""
     calls = []
@@ -1039,6 +1089,51 @@ def test_inject_static_stokes_i_runs_wsclean_predict_and_merges(tmp_path, monkey
     assert outputs[0].metadata["model_type"] == "static_stokes_maps"
 
 
+def test_inject_records_sky_model_paths_relative_to_run_dir(tmp_path, monkeypatch):
+    """Recorded sky_model paths keep their subdirectory and exist in the run."""
+    image_path = _write_static_stokes_image(tmp_path, shape=(64, 64))
+    cfg = SimConfig(
+        output_dir=str(tmp_path / "run"),
+        models=[
+            StaticStokesMapsModelEntry(
+                type="static_stokes_maps", stokes_i=str(image_path)
+            )
+        ],
+        observation=ObsConfig(
+            frequency_mhz=700.0,
+            bandwidth_mhz=100.0,
+            n_channels=2,
+            observation_time_s=1,
+        ),
+        imaging=[ImgConfig(pixels=64, imager="wsclean")],
+    )
+    ctx = create_run_context(cfg)
+    model_dir = ctx.work_dir / "model_entry_01_static_stokes_models"
+    model_dir.mkdir()
+    model_paths = [
+        model_dir / f"model_entry_01_static_stokes-{i:04d}-model.fits" for i in (0, 1)
+    ]
+    for path in model_paths:
+        path.write_bytes(b"")
+
+    monkeypatch.setattr(
+        "skasim.loaders.wsclean_predict.inject_static_stokes_i_with_wsclean_predict",
+        lambda *args, **kwargs: {"model_paths": [str(p) for p in model_paths]},
+    )
+    monkeypatch.setattr(
+        "skasim.loaders.image_models.merge_model_data_into_data",
+        lambda visibility_path: None,
+    )
+
+    inject_image_models(ctx, visibility_path=Path("fake.ms"))
+
+    (output,) = [o for o in ctx.manifest.outputs if o.kind == "sky_model"]
+    expected = [str(p.relative_to(ctx.work_dir)) for p in model_paths]
+    assert output.path == expected[0]
+    assert (ctx.work_dir / output.path).exists()
+    assert output.metadata["all_model_paths"] == expected
+
+
 def test_inject_static_stokes_i_generates_per_channel_fits(tmp_path, monkeypatch):
     """The real injection function writes one FITS per channel."""
     image_path = _write_static_stokes_image(tmp_path, shape=(64, 64))
@@ -1139,6 +1234,65 @@ def _write_spectral_cube(
     header["RESTFRQ"] = freq_mhz * 1e6
     fits.writeto(cube_path, data, header, overwrite=True)
     return cube_path
+
+
+def _rewrite_freq_axis(cube_path, crval, cdelt, cunit):
+    """Rewrite the FREQ axis keywords of a cube written by _write_spectral_cube."""
+    with fits.open(cube_path, mode="update") as hdul:
+        hdul[0].header["CRVAL3"] = crval
+        hdul[0].header["CDELT3"] = cdelt
+        hdul[0].header["CUNIT3"] = cunit
+    return cube_path
+
+
+@pytest.mark.parametrize(
+    ("cunit", "scale"), [("Hz", 1.0), ("kHz", 1e3), ("MHz", 1e6), ("GHz", 1e9)]
+)
+def test_read_fits_cube_info_converts_frequency_units(tmp_path, cunit, scale):
+    """Cube frequencies are converted to Hz whatever the CUNIT of the FREQ axis."""
+    cube_path = _write_spectral_cube(tmp_path, n_channels=8, freq_mhz=700.0)
+    _rewrite_freq_axis(cube_path, 700.0e6 / scale, 12.5e6 / scale, cunit)
+
+    info = read_fits_cube_info(cube_path)
+
+    assert info.channel_width_hz == pytest.approx(12.5e6)
+    assert info.start_frequency_hz == pytest.approx(700.0e6 - 3.5 * 12.5e6)
+
+
+def test_validate_spectral_cube_accepts_ghz_cube_inside_band(tmp_path):
+    """A GHz cube inside the band passes (it used to be read as ~0.7 Hz)."""
+    cube_path = _write_spectral_cube(tmp_path, n_channels=8, pixels=64)
+    _rewrite_freq_axis(cube_path, 0.7, 0.0125, "GHz")
+    obs = ObsConfig(frequency_mhz=700.0, bandwidth_mhz=100.0, n_channels=8)
+    entry = SpectralCubeModelEntry(type="spectral_cube", cube=str(cube_path))
+
+    report = validate_spectral_cube(entry, obs, ImgConfig(pixels=64))
+
+    assert report["channel_width_hz"] == pytest.approx(12.5e6)
+
+
+def test_validate_spectral_cube_rejects_descending_cube_outside_band(tmp_path):
+    """A descending FREQ axis (CDELT3 < 0) is band-checked on its real edges."""
+    # 8 x 12.5 MHz centred at 740 MHz, descending: 690-790 MHz, beyond 650-750 MHz
+    cube_path = _write_spectral_cube(tmp_path, n_channels=8, pixels=64)
+    _rewrite_freq_axis(cube_path, 740.0e6, -12.5e6, "Hz")
+    obs = ObsConfig(frequency_mhz=700.0, bandwidth_mhz=100.0, n_channels=8)
+    entry = SpectralCubeModelEntry(type="spectral_cube", cube=str(cube_path))
+
+    with pytest.raises(ValueError, match="extends beyond the observation band"):
+        validate_spectral_cube(entry, obs, ImgConfig(pixels=64))
+
+
+def test_validate_spectral_cube_accepts_descending_cube_inside_band(tmp_path):
+    """A descending cube that lies inside the band is still accepted."""
+    cube_path = _write_spectral_cube(tmp_path, n_channels=4, pixels=64)
+    _rewrite_freq_axis(cube_path, 700.0e6, -12.5e6, "Hz")
+    obs = ObsConfig(frequency_mhz=700.0, bandwidth_mhz=100.0, n_channels=8)
+    entry = SpectralCubeModelEntry(type="spectral_cube", cube=str(cube_path))
+
+    report = validate_spectral_cube(entry, obs, ImgConfig(pixels=64))
+
+    assert report["n_channels"] == 4
 
 
 def test_read_fits_cube_info_returns_expected_shape(tmp_path):

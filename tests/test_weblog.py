@@ -861,3 +861,47 @@ def test_weblog_renders_line_column_and_cube_phase_centre(tmp_path):
     assert "1 of 1.25 Jy km/s" in html
     assert "first image model (Cube 1)" in html
     assert "Line cubes" in html
+
+
+def test_weblog_escapes_error_text(tmp_path):
+    """Error text is HTML-escaped, so markup in a tool error cannot break the page."""
+    manifest = RunManifest(
+        run_id="escape",
+        started_at=datetime(2026, 5, 22, 17, 30, 0, tzinfo=timezone.utc),
+        config=SimConfig(),
+    )
+    manifest.mark_failed("CASA said <script>alert(1)</script> & stopped")
+
+    html = render_weblog(manifest, tmp_path)
+
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; stopped" in html
+
+
+def test_weblog_tab_tags_do_not_reach_javascript(tmp_path):
+    """Imaging tags are passed to the tab script as data, not as JavaScript source."""
+    tag = "x');alert(1);x('"  # passes ImgConfig tag validation
+    manifest = RunManifest(
+        run_id="tabs",
+        started_at=datetime(2026, 5, 22, 17, 30, 0, tzinfo=timezone.utc),
+        config=SimConfig(imaging=[ImgConfig(tag="a"), ImgConfig(tag=tag)]),
+    )
+
+    html = render_weblog(manifest, tmp_path)
+
+    assert "showTab('" not in html
+    assert 'data-tag="x&#39;);alert(1);x(&#39;"' in html
+
+
+def test_weblog_shows_run_seed(tmp_path):
+    """The run seed is shown in the summary, so the run can be replayed."""
+    manifest = RunManifest(
+        run_id="seeded",
+        started_at=datetime(2026, 5, 22, 17, 30, 0, tzinfo=timezone.utc),
+        config=SimConfig(),
+        seed=1234567,
+    )
+
+    html = render_weblog(manifest, tmp_path)
+
+    assert "seed 1234567" in html

@@ -1,5 +1,6 @@
 """Release documentation verification."""
 
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -102,3 +103,39 @@ def test_package_data_includes_weblog_template():
     assert "[tool.setuptools.package-data]" in text
     assert 'skasim = ["templates/*.j2"]' in text
     assert (REPO_ROOT / "src/skasim/templates/weblog.html.j2").is_file()
+
+
+def test_python_floor_is_declared_consistently():
+    """requires-python, Ruff's target and the README agree on Python 3.11+.
+
+    The floor was 3.10 while astropy>=8.0 and other pins need 3.11, so the
+    package could not be installed on the version it claimed to support.
+    """
+    # read with a regex, not tomllib, so this also runs on an older interpreter
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+    def toml_value(key):
+        return re.search(rf'^{key}\s*=\s*"([^"]*)"', pyproject, re.MULTILINE)[1]
+
+    assert toml_value("requires-python") == ">=3.11,<3.13"
+    assert toml_value("target-version") == "py311"
+    assert "python-3.11+" in readme
+    assert "**Python** ≥ 3.11" in readme
+    assert "3.10" not in readme.replace("wsclean-3.10", "")
+
+
+def test_noise_injection_is_documented_as_experimental():
+    """The guide marks SEFD noise injection experimental for 1.0.
+
+    It states that users supply the SEFD tables and that the feature will be
+    contributed to Karabo; the README feature list says the same.
+    """
+    guide = (REPO_ROOT / "docs/guide.rst").read_text(encoding="utf-8")
+    section = guide.split(".. _sefd-noise-injection:")[1].split("Multi-Imaging Runs")[0]
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+    assert "Experimental in skasim 1.0" in section
+    assert "You supply the SEFD tables" in section
+    assert "contributed to" in section and "Karabo" in section
+    assert "noise injection (experimental)" in readme

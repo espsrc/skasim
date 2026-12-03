@@ -15,7 +15,7 @@ import astropy.units as u
 import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
-from jinja2 import Environment, PackageLoader, select_autoescape
+from jinja2 import Environment, PackageLoader
 
 from .config import resolve_spectral_mode
 from .imaging import (
@@ -1384,7 +1384,9 @@ def render_weblog(manifest: RunManifest, work_dir: Path) -> str:
     """generate weblog.html content and write it to disk. returns the html string."""
     env = Environment(
         loader=PackageLoader("skasim", "templates"),
-        autoescape=select_autoescape(["html", "xml"]),
+        # always escape: select_autoescape matches on the extension, and the
+        # template is "weblog.html.j2"
+        autoescape=True,
     )
     template = env.get_template("weblog.html.j2")
 

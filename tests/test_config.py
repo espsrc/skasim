@@ -1,5 +1,7 @@
 """tests/test_config.py"""
 
+from datetime import datetime
+
 import pytest
 from pydantic import ValidationError
 
@@ -27,8 +29,6 @@ def test_obs_config_defaults():
     assert obs.n_channels == 8  # default resolved
     assert obs.channel_width_mhz == 12.5
     assert obs.observation_time_s == 600
-    assert obs.phase_center_ra_deg is None
-    assert obs.phase_center_dec_deg is None
     assert obs.start_time is None
 
 
@@ -39,16 +39,12 @@ def test_obs_config_custom_values():
         bandwidth_mhz=200.0,
         n_channels=16,
         observation_time_s=3600,
-        phase_center_ra_deg=150.0,
-        phase_center_dec_deg=2.5,
     )
     assert obs.frequency_mhz == pytest.approx(1420.0)
     assert obs.bandwidth_mhz == pytest.approx(200.0)
     assert obs.n_channels == 16
     assert obs.channel_width_mhz == pytest.approx(12.5)  # derived
     assert obs.observation_time_s == 3600
-    assert obs.phase_center_ra_deg == pytest.approx(150.0)
-    assert obs.phase_center_dec_deg == pytest.approx(2.5)
 
 
 @pytest.mark.parametrize("bad_observation_time_s", [0, -1, -100])
@@ -121,6 +117,55 @@ def test_obs_config_invalid_spectral_grid(kwargs, expected_msg):
     """model_validator rejects inconsistent or under-specified combos."""
     with pytest.raises(ValidationError, match=expected_msg):
         ObsConfig(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        # zero values used to raise a bare ZeroDivisionError
+        dict(bandwidth_mhz=100.0, channel_width_mhz=0.0),
+        dict(bandwidth_mhz=100.0, n_channels=0),
+        dict(n_channels=0, channel_width_mhz=12.5),
+        dict(bandwidth_mhz=0.0, n_channels=8),
+        # negative values were accepted
+        dict(bandwidth_mhz=-100.0, n_channels=8),
+        dict(n_channels=-8, channel_width_mhz=12.5),
+        dict(n_channels=8, channel_width_mhz=-12.5),
+        # non-finite values were accepted
+        dict(bandwidth_mhz=float("nan"), n_channels=8),
+        dict(bandwidth_mhz=float("inf"), n_channels=8),
+        dict(n_channels=8, channel_width_mhz=float("nan")),
+        dict(n_channels=8, channel_width_mhz=float("inf")),
+        dict(frequency_mhz=float("inf"), n_channels=8, channel_width_mhz=12.5),
+    ],
+)
+def test_obs_config_rejects_non_positive_or_non_finite_grid(kwargs):
+    """Spectral-grid values must be finite and strictly positive."""
+    with pytest.raises(ValidationError):
+        ObsConfig(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        dict(frequency_mhz=40.0, bandwidth_mhz=100.0, n_channels=8),
+        # a band whose lower edge is exactly 0 Hz is rejected too
+        dict(frequency_mhz=50.0, bandwidth_mhz=100.0, n_channels=8),
+        # also when the bandwidth is derived
+        dict(frequency_mhz=50.0, n_channels=10, channel_width_mhz=12.5),
+    ],
+)
+def test_obs_config_rejects_band_below_zero_frequency(kwargs):
+    """The lower band edge, frequency_mhz - bandwidth_mhz / 2, must be above 0."""
+    with pytest.raises(ValidationError, match="lower band edge"):
+        ObsConfig(**kwargs)
+
+
+def test_obs_config_accepts_band_just_above_zero_frequency():
+    """A band whose lower edge is just above 0 Hz is valid."""
+    obs = ObsConfig(frequency_mhz=50.5, bandwidth_mhz=100.0, n_channels=8)
+
+    assert obs.bandwidth_mhz == pytest.approx(100.0)
 
 
 # ---------------------------------------------------------------------------
@@ -279,6 +324,21 @@ def test_sim_config_accepts_casa_taylor_terms_model_entry(tmp_path):
     assert isinstance(cfg.models[0], CasaTaylorTermsModelEntry)
     assert cfg.models[0].reference_frequency_hz == pytest.approx(1.5e9)
     assert cfg.source_flux_jy == []
+
+
+def test_sim_config_fits_image_is_deprecated():
+    """The legacy fits_image field warns and points to static_stokes_maps."""
+    with pytest.warns(DeprecationWarning, match="static_stokes_maps"):
+        cfg = SimConfig(fits_image="image.fits")
+
+    assert cfg.fits_image == "image.fits"
+
+
+def test_sim_config_without_fits_image_does_not_warn_about_it(recwarn):
+    """Configs that do not set fits_image get no fits_image warning."""
+    SimConfig(fits_image=None)
+
+    assert not [w for w in recwarn if "fits_image" in str(w.message)]
 
 
 def test_sim_config_explicit_telescope_version():
@@ -750,3 +810,48 @@ def test_noise_injection_reports_missing_sefd_file(tmp_path):
     missing = tmp_path / "missing_sefd.json"
     with pytest.raises(ValidationError, match="SEFD file does not exist"):
         SimConfig(noise_injection={"enabled": True, "sefd_file": str(missing)})
+
+
+@pytest.mark.parametrize("field", ["phase_center_ra_deg", "phase_center_dec_deg"])
+def test_obs_config_rejects_phase_centre_fields(field):
+    """The unused phase-centre fields fail with a pointer to ``center``."""
+    with pytest.raises(
+        ValidationError, match=f"{field} is no longer supported.*center"
+    ):
+        ObsConfig(**{field: 10.0})
+
+
+def test_obs_config_ignores_null_phase_centre_fields():
+    """Older configs with null phase-centre fields still load."""
+    obs = ObsConfig.model_validate(
+        {"phase_center_ra_deg": None, "phase_center_dec_deg": None}
+    )
+    assert "phase_center_ra_deg" not in obs.model_dump()
+
+
+def test_obs_config_start_time_is_stored_as_utc():
+    """A start time with an offset is converted to naive UTC."""
+    obs = ObsConfig.model_validate({"start_time": "2026-03-01T14:30:00+02:00"})
+    assert obs.start_time == datetime(2026, 3, 1, 12, 30, 0)
+
+
+def test_sim_config_seed_defaults_to_none_and_rejects_negative():
+    """The seed is optional and must be non-negative."""
+    assert SimConfig().seed is None
+    assert SimConfig(seed=7).seed == 7
+    with pytest.raises(ValidationError):
+        SimConfig(seed=-1)
+
+
+@pytest.mark.parametrize(
+    "center", ["not-a-coordinate", "10h01m35s", "10h00m00s 95d00m00s"]
+)
+def test_sim_config_rejects_unparseable_center(center):
+    """A centre astropy cannot read fails at load time with the accepted formats."""
+    with pytest.raises(ValidationError, match="cannot parse center.*10h01m35.1s"):
+        SimConfig(center=center)
+
+
+def test_sim_config_keeps_valid_center_verbatim():
+    """A valid centre is stored exactly as given."""
+    assert SimConfig(center="10:01:35.1 02:41:41").center == "10:01:35.1 02:41:41"

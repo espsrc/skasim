@@ -42,6 +42,43 @@ def define_extra_units() -> None:
     u.add_enabled_units(extra_units)
 
 
+_FREQUENCY_UNIT_TO_HZ = {"": 1.0, "hz": 1.0, "khz": 1e3, "mhz": 1e6, "ghz": 1e9}
+
+
+def frequency_unit_to_hz(cunit: Optional[str]) -> float:
+    """Return the factor that converts a FITS frequency-axis CUNIT to Hz.
+
+    Matching is case-insensitive, so ``MHZ`` is megahertz (never millihertz);
+    a missing CUNIT is Hz, the FITS default for FREQ axes.
+    """
+    key = (cunit or "").strip().lower()
+    try:
+        return _FREQUENCY_UNIT_TO_HZ[key]
+    except KeyError:
+        raise ValueError(
+            f"unsupported frequency unit {cunit!r} on a FREQ axis; "
+            "expected Hz, kHz, MHz or GHz"
+        ) from None
+
+
+def parse_center_string(text: str):
+    """Parse a field-centre string (RA in hours, Dec in degrees) to a SkyCoord.
+
+    Accepts e.g. ``"10h01m35.1s 2d41m41s"`` or ``"10:01:35.1 02:41:41"``;
+    raises ValueError for anything astropy cannot read.
+    """
+    from astropy.coordinates import SkyCoord
+
+    coords = text.replace(",", " ").replace(":", " ")
+    try:
+        return SkyCoord(coords, unit=(u.hourangle, u.deg))
+    except Exception as exc:
+        raise ValueError(
+            f"cannot parse center {text!r} ({exc}); expected RA in hours and Dec "
+            "in degrees, e.g. '10h01m35.1s 2d41m41s' or '10:01:35.1 02:41:41'"
+        ) from None
+
+
 def mapping_unit(unit_str: Optional[str]) -> Optional[str]:
     if unit_str is None:
         return None

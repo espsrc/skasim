@@ -7,7 +7,7 @@ name = "skasim"
 version = "0.5.0"
 description = "SKA synthetic observation simulator"
 readme = "README.md"
-requires-python = ">=3.10,<3.13"
+requires-python = ">=3.11,<3.13"
 dependencies = [
     "pydantic>=2.0",
     "numpy>=2.2",
@@ -38,9 +38,9 @@ dev = [
 
 
 [tool.ruff]
-# Match the `requires-python` floor. The validated cluster runtime is Python
-# 3.12 (Karabo 0.36, RASCIL-free); the Python 3.9 floor no longer applies.
-target-version = "py310"
+# Match the `requires-python` floor (3.11: astropy>=8 and other pins need it).
+# The validated cluster runtime is Python 3.12 (Karabo 0.36, RASCIL-free).
+target-version = "py311"
 
 [tool.ruff.lint]
 # `extend-select` was found to pull in Ruff's full modern default rule set

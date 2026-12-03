@@ -24,6 +24,7 @@ from loguru import logger
 
 from ..config import ImgConfig
 from ..primary_beam import angular_separation_deg, pixel_to_icrs_deg
+from ..utils import frequency_unit_to_hz
 
 if TYPE_CHECKING:
     from astropy.coordinates import SkyCoord
@@ -74,10 +75,9 @@ def write_per_channel_model_fits(
 
     crval = float(header_template[crval_key])  # type: ignore[arg-type]
     cdelt = float(header_template[cdelt_key])  # type: ignore[arg-type]
-    cunit = str(header_template.get(cunit_key) or "").strip().lower()
-    if cunit == "mhz":
-        crval *= 1e6
-        cdelt *= 1e6
+    scale = frequency_unit_to_hz(header_template.get(cunit_key))
+    crval *= scale
+    cdelt *= scale
 
     out_paths: list[Path] = []
     for i in range(n_freq):
@@ -444,6 +444,25 @@ def prepare_predict_grid(
     return out_planes, out_header, placement
 
 
+def resolve_wsclean_predict_command(img_config: ImgConfig) -> str:
+    """Return the command line that launches ``wsclean -predict``.
+
+    ``wsclean_predict_command`` is used verbatim when set. Otherwise
+    ``wsclean_command`` is used up to and including its ``wsclean``
+    executable, so a container wrapper (``singularity exec img.sif wsclean``)
+    is kept while native imaging flags after it (e.g. ``-pol V``), which are
+    wrong in predict mode, are dropped. A command without a ``wsclean`` token
+    (a site wrapper script) is used verbatim.
+    """
+    if img_config.wsclean_predict_command:
+        return img_config.wsclean_predict_command
+    tokens = shlex.split(img_config.wsclean_command)
+    for i, token in enumerate(tokens):
+        if os.path.basename(token) == "wsclean":
+            return shlex.join(tokens[: i + 1])
+    return img_config.wsclean_command
+
+
 def build_wsclean_predict_argv(
     wsclean_command: str,
     visibility_path: Path,
@@ -456,10 +475,9 @@ def build_wsclean_predict_argv(
 ) -> list[str]:
     """Build argv for ``wsclean -predict``.
 
-    Only the executable from ``wsclean_command`` is kept; imaging/deconvolution
-    flags (``-niter``, ``-mgain``, ``-auto-mask``, etc.) are stripped because
-    they are invalid in predict mode.  Use ``wsclean_predict_command`` if you
-    need custom predict-only flags.
+    ``wsclean_command`` is the full launcher, used verbatim in front of
+    ``-predict``; resolve it from an imaging block with
+    :func:`resolve_wsclean_predict_command`.
 
     When ``pixel_size_arcsec`` or ``n_pixels`` are not supplied, they fall back
     to the values in ``img_config``.  Callers that already know the exact model
@@ -485,12 +503,7 @@ def build_wsclean_predict_argv(
             "pixels."
         )
 
-    # Keep only the executable from the supplied command line; imaging flags
-    # are not applicable to ``wsclean -predict`` and make it fail.
-    tokens = shlex.split(wsclean_command)
-    executable = tokens[0] if tokens else "wsclean"
-
-    argv = [executable] + [
+    argv = (shlex.split(wsclean_command) or ["wsclean"]) + [
         "-predict",
         "-gridder",
         "wgridder",
@@ -875,10 +888,8 @@ def _channel_frequencies_hz(header: fits.Header, freq_axis: int, n: int) -> np.n
     crpix = float(header.get(f"CRPIX{freq_axis}", 1.0))
     crval = float(header[f"CRVAL{freq_axis}"])
     cdelt = float(header[f"CDELT{freq_axis}"])
-    if str(header.get(f"CUNIT{freq_axis}") or "").strip().lower() == "mhz":
-        crval *= 1e6
-        cdelt *= 1e6
-    return crval + (np.arange(n) - (crpix - 1.0)) * cdelt
+    scale = frequency_unit_to_hz(header.get(f"CUNIT{freq_axis}"))
+    return (crval + (np.arange(n) - (crpix - 1.0)) * cdelt) * scale
 
 
 def inject_spectral_cube_with_wsclean_predict(
@@ -927,8 +938,9 @@ def inject_spectral_cube_with_wsclean_predict(
     scale_x, _ = _celestial_pixel_scales_deg(WCS(header).celestial)
     pixel_size_arcsec = scale_x * 3600.0
 
+    wsclean_command = resolve_wsclean_predict_command(img_config)
     run_wsclean_predict(
-        wsclean_command=img_config.wsclean_command,
+        wsclean_command=wsclean_command,
         visibility_path=visibility_path,
         img_config=img_config,
         prefix=prefix,
@@ -950,6 +962,7 @@ def inject_spectral_cube_with_wsclean_predict(
         "model_dir": str(model_dir),
         "n_pixels": int(nx),
         "pixel_size_arcsec": pixel_size_arcsec,
+        "wsclean_command": wsclean_command,
         **placement_report,
     }
 
@@ -1071,7 +1084,7 @@ def inject_static_stokes_i_with_wsclean_predict(
         f"WSClean predict under {model_dir}"
     )
 
-    wsclean_command = img_config.wsclean_predict_command or img_config.wsclean_command
+    wsclean_command = resolve_wsclean_predict_command(img_config)
 
     run_wsclean_predict(
         wsclean_command=wsclean_command,
@@ -1253,7 +1266,7 @@ def inject_continuum_i_alpha_with_wsclean_predict(
         f"WSClean predict under {model_dir}"
     )
 
-    wsclean_command = img_config.wsclean_predict_command or img_config.wsclean_command
+    wsclean_command = resolve_wsclean_predict_command(img_config)
 
     run_wsclean_predict(
         wsclean_command=wsclean_command,
@@ -1286,6 +1299,7 @@ __all__ = [
     "MIN_PREDICT_PIXELS",
     "PLACEMENT_TOLERANCE_PIX",
     "build_wsclean_predict_argv",
+    "resolve_wsclean_predict_command",
     "format_wsclean_shift",
     "inject_continuum_i_alpha_with_wsclean_predict",
     "inject_static_stokes_i_with_wsclean_predict",

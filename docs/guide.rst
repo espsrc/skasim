@@ -19,9 +19,7 @@ and output settings in one validated document.
        "frequency_mhz": 1300,
        "bandwidth_mhz": 770,
        "n_channels": 64,
-       "observation_time_s": 600,
-       "phase_center_ra_deg": 0.0,
-       "phase_center_dec_deg": -30.0
+       "observation_time_s": 600
      },
      "imaging": [
        {"tag": "dirty", "imager": "oskar-dirty", "pixels": 1024},
@@ -58,11 +56,20 @@ Top-level run settings:
   passes, each with a unique ``tag``.
 - ``models`` (list of :class:`~skasim.config.ModelEntry`): Typed sky-model entries.
 - ``sky_file`` / ``catalog`` / ``fits_image`` (legacy): Single sky-model source
-  used when ``models`` is empty.
+  used when ``models`` is empty. ``fits_image`` (CLI ``--fits-image``) is
+  deprecated and will be removed in a future release; use a
+  ``static_stokes_maps`` model entry instead. On the CLI, ``--fits-image``
+  cannot be combined with ``--model``, ``--catalog`` or ``--continuum-*``.
 - ``source_flux_jy`` / ``stokes_q_jy`` / ``stokes_u_jy`` / ``stokes_v_jy``:
   Generated point-source mode (used when no explicit sky model is supplied).
 - ``center`` (Optional[str]): Field centre as a sexagesimal string
-  (e.g. ``"10h01m35.1s 2d41m41s"``). Overrides the sky-model-derived centre.
+  (e.g. ``"10h01m35.1s 2d41m41s"`` or ``"10:01:35.1 02:41:41"``, RA in hours).
+  Overrides the sky-model-derived centre. A value that cannot be parsed is
+  rejected when the config is loaded.
+- ``seed`` (Optional[int], CLI ``--seed``): Seed for the random positions of
+  generated sources and for injected noise. When omitted, a seed is drawn at
+  the start of the run. The effective seed is recorded as ``seed`` in the run
+  manifest and shown in the weblog; pass it back to reproduce the run.
 - ``rms`` / ``rms_value`` / ``rms_sigma`` (legacy noise toggle): Simple noise flag
   and level in Jy.
 - ``noise_rms_start`` / ``noise_rms_end`` (Optional[float]): OSKAR station-noise
@@ -75,8 +82,12 @@ Top-level run settings:
 - ``shadems_command`` (str): Command used for ``shadeMS`` (default: ``shadems``).
 - ``uv_coverage_canvas_size`` (int): Square canvas size for the UV-coverage plot.
 - ``output_dir`` (Optional[str]): Exact output directory. Defaults to
-  ``YYYYMMDD_HHMMSS_<telescope>``.
-- ``overwrite`` (bool): Remove an existing output directory before running.
+  ``YYYYMMDD_HHMMSS_<telescope>``. It must be new or empty unless
+  ``overwrite`` is set.
+- ``overwrite`` (bool): Delete a previous skasim run in ``output_dir`` before
+  running. Only a directory holding a ``run_manifest.json`` is deleted, and
+  never the filesystem root, the home directory, or the working directory or
+  one of its parents.
 - ``title`` / ``description`` (Optional[str]): Human metadata shown in the weblog
   and manifest (config-file only, not CLI flags).
 - ``sky_format`` / ``column_mapping`` / ``flux_scale``: Options shared with the
@@ -91,12 +102,19 @@ Observation parameters passed to Karabo:
 - ``bandwidth_mhz`` / ``n_channels`` / ``channel_width_mhz`` (Optional): Spectral
   grid. If all three are omitted, defaults of 100 MHz, 8 channels, and 12.5 MHz
   are applied. If two are provided, the third is derived. If all three are
-  provided, they must be consistent.
+  provided, they must be consistent. Values must be finite and positive, and
+  the lower band edge (``frequency_mhz - bandwidth_mhz / 2``) must be above
+  0 MHz.
 - ``observation_time_s`` (int, default 600): Total observing duration in seconds.
-- ``phase_center_ra_deg`` / ``phase_center_dec_deg`` (Optional[float]): Phase
-  centre in degrees. When omitted, the sky model centre is used.
-- ``start_time`` (Optional[datetime]): Observation start time. Defaults to the
-  source culmination time computed by the pipeline.
+- ``start_time`` (Optional[datetime]): Observation start time in UTC (a value
+  with a timezone offset is converted to UTC). When omitted, the observation
+  starts when the phase centre culminates on the day of the run, so runs on
+  different days have different timestamps. The ``observation_configured``
+  milestone records the start time and ``start_time_source``
+  (``config`` or ``culmination_today``).
+- ``phase_center_ra_deg`` / ``phase_center_dec_deg``: no longer supported. Set
+  the phase centre with the top-level ``center`` field. A config that sets
+  them to a value is rejected; ``null`` values are ignored.
 
 ``ImgConfig``
 ~~~~~~~~~~~~~
@@ -158,7 +176,9 @@ Point-source / Gaussian component catalogs. Exactly one of ``path`` or
 - ``column_mapping`` (str): Comma-separated FITS column indices for
   ``id,ra,dec,I,Q,U,V,spec_index,ref_freq,rm,major,minor,pa``.
   Default: ``"0,1,2,3,4,5,6,7,8,9,10,11,12"``.
-- ``flux_scale`` (float): Global multiplier applied to Stokes I fluxes.
+- ``flux_scale`` (float): Multiplier applied to Stokes I, Q, U and V of every
+  source (file or built-in catalogue), so fractional polarization is preserved.
+  The factor is recorded in the ``sky_model_loaded`` milestone.
 
 Example (JSON config):
 
@@ -332,9 +352,11 @@ Spectral cubes
    `issue #50 <https://github.com/espsrc/skasim/issues/50>`_).
 
 WSClean predict settings
-   Threads and the WSClean executable for prediction come from the first
+   Threads and the WSClean command for prediction come from the first
    ``wsclean`` imaging block (or the first imaging block when none uses
-   WSClean); ``wsclean_predict_command`` overrides the executable.
+   WSClean). ``wsclean_predict_command`` is used verbatim when set. Otherwise
+   ``wsclean_command`` is used up to its ``wsclean`` executable, so a container
+   wrapper is kept and imaging flags after it (e.g. ``-pol V``) are dropped.
 
 Spectral Reference Policy
 -------------------------
@@ -367,10 +389,28 @@ SEFD-Based Noise Injection (Experimental)
 -----------------------------------------
 
 .. warning::
-   SEFD-based noise injection is a temporary, experimental feature. It will be
-   contributed to Karabo and is not meant to stay in ``skasim``. Expect the
-   ``noise_injection`` block and the SEFD tables in ``data/sefd/`` to change or
-   be removed once Karabo provides this feature.
+   **Experimental in skasim 1.0.** SEFD-based noise injection is not part of
+   the validated 1.0 feature set:
+
+   - **You supply the SEFD tables.** skasim does not ship SEFD data in the
+     wheel or the Docker image, and does not check that a table matches the
+     telescope, band or array layout you simulate. The tables in ``data/sefd/``
+     of the repository are unvalidated examples; check the values against the
+     current telescope specifications before relying on them.
+   - **It is only unit-tested.** The tests check the radiometer equation, the
+     injected noise level and the ``WEIGHT``/``SIGMA`` rewrite on an in-memory
+     stand-in for the measurement set. Injection into a real measurement set
+     and the resulting image noise have not been verified.
+   - **It will move to Karabo.** The implementation will be contributed to
+     Karabo, and skasim will then use it from there. Expect the
+     ``noise_injection`` block to change or be removed when that happens.
+
+   For noise that is part of the validated pipeline, use OSKAR's station-noise
+   model (``rms`` / ``noise_rms_start``). Each run with noise injection
+   enabled logs a warning and records ``experimental: true`` in the
+   ``noise_injection_completed`` milestone.
+
+**How it works.**
 
 Instead of OSKAR's station-noise model (``rms`` / ``noise_rms_start``), the
 pipeline can simulate noiselessly and then add thermal noise to the ``DATA``
@@ -403,8 +443,8 @@ Noise is injected after all sky models have been predicted into the
 visibilities and before imaging. The ``WEIGHT`` and ``SIGMA`` columns, and
 ``WEIGHT_SPECTRUM`` if present, are rewritten as :math:`1/\sigma_{pq}^2` and
 :math:`\sigma_{pq}`, so imagers that use the MS weights (such as WSClean)
-weight each baseline by its real noise level. The noise is not seeded, so
-every run draws a different realization. The
+weight each baseline by its real noise level. The noise is drawn from the
+run ``seed``, so the same seed reproduces the same realization. The
 ``noise_injection_completed`` milestone in the run manifest records the
 minimum, maximum and mean :math:`\sigma_{pq}`.
 
@@ -412,9 +452,9 @@ minimum, maximum and mean :math:`\sigma_{pq}`.
 
 - ``enabled`` (bool, default ``false``): Turn noise injection on. It cannot be
   combined with OSKAR noise (``rms`` or ``noise_rms_start``).
-- ``sefd_file`` (Optional[str]): Path to an SEFD table. Required when
-  ``enabled`` is ``true``. Relative paths are resolved from the directory
-  ``skasim`` runs in.
+- ``sefd_file`` (Optional[str]): Path to an SEFD table that you provide.
+  Required when ``enabled`` is ``true``. Relative paths are resolved from the
+  directory ``skasim`` runs in.
 - ``eta_c`` (float, default 0.88): System (correlator) efficiency
   :math:`\eta_c`.
 
@@ -455,8 +495,10 @@ antenna index *i*, so the order must match the station order of the
 telescope model. Names are not checked against the MS ``ANTENNA`` table. The
 run fails if the MS refers to more antennas than the file lists.
 
-**Bundled tables** (in ``data/sefd/`` of the repository; the Docker image does
-not include them, so mount the file into the container):
+**Example tables.** The repository's ``data/sefd/`` directory holds example
+tables. They are not installed with the package or included in the Docker
+image (mount your table into the container), and their values are not
+validated:
 
 - ``ska-mid-aastar-band1-sefd.json``, ``ska-mid-aastar-band2-sefd.json``,
   ``ska-mid-aastar-band5a-sefd.json``, ``ska-mid-aastar-band5b-sefd.json``:

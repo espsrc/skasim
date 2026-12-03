@@ -115,7 +115,11 @@ class _FakeVersions(Enum):
 def test_build_observation_centres_the_channel_grid_and_records_band_edges(
     tmp_path, monkeypatch
 ):
-    """A 1284 MHz observation spans 856--1712 MHz without shifting channels."""
+    """A 1284 MHz observation spans 856--1712 MHz without shifting channels.
+
+    OSKAR's start frequency is the centre of the first channel, not the lower
+    band edge; passing the edge shifted every channel down by half a channel.
+    """
     import skasim.pipeline as pipeline
 
     captured = {}
@@ -156,14 +160,57 @@ def test_build_observation_centres_the_channel_grid_and_records_band_edges(
     assert center.to_value(u.MHz) == pytest.approx(1284.0)
     assert n_channels == 8
     assert channel_width.to_value(u.MHz) == pytest.approx(107.0)
-    assert start_frequency.to_value(u.MHz) == pytest.approx(856.0)
-    assert captured["start_frequency_hz"] == pytest.approx(856.0e6)
+    # channel centres 909.5, 1016.5, ..., 1658.5 MHz, symmetric about 1284 MHz
+    assert start_frequency.to_value(u.MHz) == pytest.approx(909.5)
+    assert captured["start_frequency_hz"] == pytest.approx(909.5e6)
+    assert captured["frequency_increment_hz"] == pytest.approx(107.0e6)
     assert milestone.details["min_frequency_mhz"] == pytest.approx(856.0)
     assert milestone.details["max_frequency_mhz"] == pytest.approx(1712.0)
+    assert milestone.details["first_channel_centre_mhz"] == pytest.approx(909.5)
+    assert milestone.details["last_channel_centre_mhz"] == pytest.approx(1658.5)
     assert captured["start_date_and_time"] == datetime(2026, 1, 1, tzinfo=timezone.utc)
     assert milestone.details["start_time_utc"] == "2026-01-01 00:00:00"
+    assert milestone.details["start_time_source"] == "culmination_today"
     # no sky_center passed: it defaults to the effective centre, so no drift.
     assert milestone.details["sky_model_center_ra_deg"] == pytest.approx(0.0)
+
+
+def test_build_observation_uses_configured_start_time(tmp_path, monkeypatch):
+    """An explicit start_time is used verbatim instead of today's culmination."""
+    import skasim.pipeline as pipeline
+
+    captured = {}
+    monkeypatch.setattr(
+        pipeline,
+        "require_karabo_module",
+        lambda _: type(
+            "ObservationModule",
+            (),
+            {"Observation": staticmethod(lambda **kwargs: captured.update(kwargs))},
+        ),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "source_ref_get_best_observation_time",
+        lambda center, telescope: pytest.fail("culmination should not be computed"),
+    )
+    ctx = create_run_context(
+        SimConfig(
+            output_dir=str(tmp_path / "timed"),
+            observation=ObsConfig(start_time="2026-03-01T14:30:00+02:00"),
+        )
+    )
+
+    pipeline.build_observation(ctx, SkyCoord(0.0 * u.deg, 0.0 * u.deg), object())
+    milestone = next(
+        item
+        for item in ctx.manifest.milestones
+        if item.name == "observation_configured"
+    )
+
+    assert captured["start_date_and_time"].isot == "2026-03-01T12:30:00.000"
+    assert milestone.details["start_time_utc"] == "2026-03-01 12:30:00"
+    assert milestone.details["start_time_source"] == "config"
 
 
 def test_build_observation_records_sky_model_centre_drift(tmp_path, monkeypatch):
@@ -434,12 +481,11 @@ def test_parse_center_with_colons():
     assert result.ra.to(u.deg).value == pytest.approx(150.3962, abs=1e-3)
 
 
-def test_parse_center_invalid_returns_fallback():
-    """Unparseable string falls back gracefully."""
+def test_parse_center_invalid_raises():
+    """An unparseable string is an error, not a silent switch to the fallback."""
     fallback = SkyCoord(5 * u.deg, -10 * u.deg)
-    result = parse_center("not-a-coordinate", fallback)
-    assert result.ra.value == pytest.approx(5.0)
-    assert result.dec.value == pytest.approx(-10.0)
+    with pytest.raises(ValueError, match="cannot parse center 'not-a-coordinate'"):
+        parse_center("not-a-coordinate", fallback)
 
 
 # --------------------------------------------------------------------------- #
@@ -597,6 +643,130 @@ def test_load_sky_from_json_scales_intensity():
     assert sky_after.sources[0, 2] == pytest.approx(sky_before.sources[0, 2] * 3.0)
 
 
+def _polarized_sources(n=2):
+    """Full-form source rows (ra, dec, I, Q, U, V, ...) with non-zero Q/U/V."""
+    from skasim.sky import Source
+
+    return np.array(
+        [
+            Source(
+                150.0 * u.deg,
+                2.0 * u.deg,
+                (1.0 + i) * u.Jy,
+                Q=0.1 * u.Jy,
+                U=-0.2 * u.Jy,
+                V=0.05 * u.Jy,
+                ref_freq=1.4e9 * u.Hz,
+                spec_index=-0.7,
+            ).to_sky_model()
+            for i in range(n)
+        ],
+        dtype=float,
+    )
+
+
+def _assert_stokes_scaled(actual, original, factor):
+    """Columns 2-5 (I, Q, U, V) are scaled; every other column is unchanged."""
+    actual = np.asarray(actual, dtype=float)
+    np.testing.assert_allclose(actual[:, 2:6], original[:, 2:6] * factor)
+    np.testing.assert_allclose(actual[:, :2], original[:, :2])
+    np.testing.assert_allclose(actual[:, 6:], original[:, 6:])
+
+
+def test_load_sky_from_json_scales_all_stokes():
+    """flux_scale multiplies I, Q, U and V, preserving fractional polarization."""
+    src = {**_single_source_json(), "Q": 0.1, "U": -0.2, "V": 0.05}
+    with patch("builtins.open", mock_open(read_data=json.dumps([src]))):
+        before = np.asarray(_load_sky_from_file("catalog.json").sources, dtype=float)
+    with patch("builtins.open", mock_open(read_data=json.dumps([src]))):
+        after = _load_sky_from_file("catalog.json", flux_scale=3.0)
+
+    _assert_stokes_scaled(after.sources, before, 3.0)
+
+
+@pytest.mark.parametrize("backing", ["numpy", "xarray", "dask"])
+def test_apply_flux_scale_handles_karabo_source_arrays(backing):
+    """Scaling works on NumPy and on (dask-backed) xarray sources, as Karabo uses."""
+    from skasim.pipeline import _apply_flux_scale
+
+    original = _polarized_sources()
+    sources = original.copy()
+    if backing != "numpy":
+        xr = pytest.importorskip("xarray")
+        sources = xr.DataArray(sources)
+        if backing == "dask":
+            pytest.importorskip("dask")
+            sources = sources.chunk({"dim_0": 1})
+    sky = SkyModel()
+    sky.sources = sources
+
+    _apply_flux_scale(sky, 2.5)
+
+    _assert_stokes_scaled(sky.sources, original, 2.5)
+
+
+def test_load_sky_from_fits_scales_karabo_path(monkeypatch):
+    """FITS tables read through Karabo (all columns have TUNIT) are scaled too."""
+    import skasim.pipeline as pipeline
+
+    original = _polarized_sources()
+
+    class _FakeLoader:
+        def __init__(self, **kwargs):
+            pass
+
+        def load(self):
+            sky = SkyModel()
+            sky.sources = original.copy()
+            return sky
+
+    monkeypatch.setattr(pipeline, "FitsCatalogLoader", _FakeLoader)
+
+    sky = _load_sky_from_file("catalog.fits", flux_scale=2.0)
+
+    _assert_stokes_scaled(sky.sources, original, 2.0)
+
+
+def test_load_sky_from_pickle_is_scaled(tmp_path):
+    """Pickled sky models are scaled too."""
+    import pickle
+
+    original = _polarized_sources()
+    sky = SkyModel()
+    sky.sources = original.copy()
+    path = tmp_path / "sky.pkl"
+    path.write_bytes(pickle.dumps(sky))
+
+    loaded = _load_sky_from_file(str(path), flux_scale=0.5)
+
+    _assert_stokes_scaled(loaded.sources, original, 0.5)
+
+
+def test_build_sky_model_scales_catalog_and_records_flux_scale(tmp_path, monkeypatch):
+    """Built-in catalogues honour flux_scale and the factor is recorded."""
+    import skasim.pipeline as pipeline
+
+    original = _polarized_sources()
+
+    def _fake_catalog(catalog):
+        sky = SkyModel()
+        sky.sources = original.copy()
+        return sky, catalog
+
+    monkeypatch.setattr(pipeline, "_load_sky_from_catalog", _fake_catalog)
+    config = SimConfig(
+        models=[{"type": "component_sky_model", "catalog": "GLEAM", "flux_scale": 4.0}]
+    )
+    ctx = _make_ctx(tmp_path, config)
+
+    sky, _ = build_sky_model(ctx, fov=1.0 * u.deg)
+
+    _assert_stokes_scaled(sky.sources, original, 4.0)
+    details = ctx.manifest.milestones[-1].details
+    assert details["flux_scale"] == pytest.approx(4.0)
+    assert details["flux_max_jy"] == pytest.approx(original[:, 2].max() * 4.0)
+
+
 def test_load_sky_from_json_assigns_ref_freq_when_zero():
     """If JSON source has ref_freq == 0, the loader assigns observing frequency."""
     src = _single_source_json()
@@ -665,6 +835,55 @@ def test_build_sky_model_random_source_count(tmp_path):
     sky, center = build_sky_model(ctx, fov=0.2 * u.deg)
     assert len(sky.sources) == 4
     assert center is not None
+
+
+def test_build_sky_model_random_sources_stay_inside_the_field(tmp_path):
+    """Random sources scatter within 0.8 x the field around the reference.
+
+    The FoV is in degrees; reading its value as radians scattered a 1.5 deg
+    field's sources over tens of degrees.
+    """
+    fov = 1.5 * u.deg
+    config = SimConfig(source_flux_jy=[1.0] * 200)
+    ctx = _make_ctx(tmp_path, config)
+
+    sky, _ = build_sky_model(ctx, fov=fov)
+
+    # Karabo stores sources in an xarray.DataArray, which drops astropy units
+    radec = np.asarray(sky.sources[:, :2], dtype=float) * u.deg
+    reference = SkyCoord(radec[0, 0], radec[0, 1])
+    sources = SkyCoord(radec[1:, 0], radec[1:, 1])
+    d_lon, d_lat = reference.spherical_offsets_to(sources)
+    half_width = 0.4 * fov.to_value(u.deg)
+    assert np.all(np.abs(d_lon.to_value(u.deg)) <= half_width + 1e-9)
+    assert np.all(np.abs(d_lat.to_value(u.deg)) <= half_width + 1e-9)
+    # the sources do fill the box rather than collapsing onto the reference
+    assert np.abs(d_lon.to_value(u.deg)).max() > 0.5 * half_width
+    assert np.abs(d_lat.to_value(u.deg)).max() > 0.5 * half_width
+
+
+def _generated_positions(tmp_path, name, seed):
+    config = SimConfig(source_flux_jy=[1.0] * 5, seed=seed, output_dir=name)
+    sky, _ = build_sky_model(_make_ctx(tmp_path, config), fov=1.0 * u.deg)
+    return np.asarray(sky.sources[:, :2], dtype=float)
+
+
+def test_build_sky_model_random_sources_follow_the_seed(tmp_path):
+    """The same seed gives the same generated sky; another seed a different one."""
+    first = _generated_positions(tmp_path, "a", 7)
+    again = _generated_positions(tmp_path, "b", 7)
+    other = _generated_positions(tmp_path, "c", 8)
+
+    np.testing.assert_array_equal(first, again)
+    assert not np.allclose(first[1:], other[1:])
+
+
+def test_build_sky_model_random_records_seed(tmp_path):
+    """The sky milestone records the seed the positions were drawn from."""
+    ctx = _make_ctx(tmp_path, SimConfig(source_flux_jy=[1.0, 2.0], seed=11))
+    build_sky_model(ctx, fov=1.0 * u.deg)
+    loaded = next(m for m in ctx.manifest.milestones if m.name == "sky_model_loaded")
+    assert loaded.details["seed"] == 11
 
 
 def test_build_sky_model_random_single_source(tmp_path):
@@ -912,6 +1131,93 @@ def test_run_renders_weblog_on_failure(tmp_path, monkeypatch):
     assert any(output["kind"] == "weblog" for output in manifest["outputs"])
     assert "failed" in weblog
     assert "boom" in weblog
+
+
+def _run_with_stages(tmp_path, monkeypatch, stages, *, weblog_error=None):
+    """Run pipeline.run with the stages replaced; return (raised, manifest)."""
+    import skasim.pipeline as pipeline
+    import skasim.weblog as weblog
+
+    monkeypatch.setattr(pipeline, "_run_stages", stages)
+    if weblog_error is not None:
+
+        def _broken_render(manifest, work_dir):
+            raise weblog_error
+
+        monkeypatch.setattr(weblog, "render_weblog", _broken_render)
+
+    monkeypatch.chdir(tmp_path)
+    raised = None
+    try:
+        pipeline.run(SimConfig(output_dir="run", imaging=[ImgConfig()]))
+    except BaseException as exc:
+        raised = exc
+    manifest = json.loads((tmp_path / "run" / "run_manifest.json").read_text())
+    return raised, manifest
+
+
+def test_run_stays_completed_when_weblog_render_fails(tmp_path, monkeypatch):
+    """A weblog error after the stages finish does not turn the run into a failure."""
+    raised, manifest = _run_with_stages(
+        tmp_path,
+        monkeypatch,
+        lambda ctx: None,
+        weblog_error=RuntimeError("template broke"),
+    )
+
+    assert raised is None
+    assert manifest["status"] == "completed"
+    assert manifest["errors"] == []
+    failed = [m for m in manifest["milestones"] if m["name"] == "weblog_render_failed"]
+    assert failed[0]["details"]["error"] == "template broke"
+    assert not any(output["kind"] == "weblog" for output in manifest["outputs"])
+
+
+def test_run_keeps_original_error_when_failure_weblog_fails(tmp_path, monkeypatch):
+    """A broken failure weblog neither replaces nor hides the stage error."""
+
+    def stages(ctx):
+        raise RuntimeError("boom")
+
+    raised, manifest = _run_with_stages(
+        tmp_path, monkeypatch, stages, weblog_error=ValueError("template broke")
+    )
+
+    assert isinstance(raised, RuntimeError)
+    assert str(raised) == "boom"
+    assert manifest["status"] == "failed"
+    assert manifest["errors"] == ["boom"]
+
+
+def test_run_marks_interrupted_run_failed(tmp_path, monkeypatch):
+    """Ctrl-C during the stages leaves a failed run record, not a running one."""
+
+    def stages(ctx):
+        raise KeyboardInterrupt
+
+    raised, manifest = _run_with_stages(tmp_path, monkeypatch, stages)
+
+    assert isinstance(raised, KeyboardInterrupt)
+    assert manifest["status"] == "failed"
+    assert manifest["errors"] == ["KeyboardInterrupt"]
+    assert (tmp_path / "run" / "weblog.html").exists()
+
+
+def test_run_marks_terminated_run_failed(tmp_path, monkeypatch):
+    """SIGTERM during the stages exits with 143 and leaves a failed run record."""
+    import signal
+
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def stages(ctx):
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    raised, manifest = _run_with_stages(tmp_path, monkeypatch, stages)
+
+    assert isinstance(raised, SystemExit)
+    assert raised.code == 128 + signal.SIGTERM
+    assert manifest["status"] == "failed"
+    assert signal.getsignal(signal.SIGTERM) is previous
 
 
 def test_run_records_failure_milestone_details_as_dict(tmp_path, monkeypatch):
@@ -1255,8 +1561,8 @@ def test_weblog_has_tabs_for_multiple_tags(tmp_path, monkeypatch):
         assert 'class="tab-buttons"' in html
         assert "tagA" in html
         assert "tagB" in html
-        assert "showTab('tagA')" in html
-        assert "showTab('tagB')" in html
+        assert 'data-tag="tagA"' in html
+        assert 'data-tag="tagB"' in html
     finally:
         os.chdir(old_cwd)
 
@@ -1541,7 +1847,10 @@ def test_record_sky_layout_skips_composition_panel_for_one_input(tmp_path, kind)
     from skasim.pipeline import _record_sky_layout
 
     if kind == "cube":
-        model = {"type": "spectral_cube", "cube": str(_sin_cube(tmp_path, "hi", (150.0, 2.0)))}
+        model = {
+            "type": "spectral_cube",
+            "cube": str(_sin_cube(tmp_path, "hi", (150.0, 2.0))),
+        }
     else:
         model = _continuum(
             _sin_model(tmp_path, "img", (150.0, 2.0)),
@@ -1595,3 +1904,32 @@ def test_footprint_outline_accepts_fk5_model(tmp_path):
     # 32 pixels of 1e-3 deg: the edges sit ~16 px = 0.96 arcmin from the centre
     assert np.all(np.isfinite(east)) and np.all(np.isfinite(north))
     assert np.max(np.abs(north)) == pytest.approx(0.96, abs=0.01)
+
+
+def test_noise_injection_draws_from_the_run_seed(tmp_path, monkeypatch):
+    """Noise is seeded from the run seed, and the seed is recorded."""
+    import skasim.pipeline as pipeline
+
+    sefd_path = tmp_path / "sefd.json"
+    sefd_path.write_text('{"telescope": "T", "band": "L", "antennas": []}')
+    seeds = []
+    monkeypatch.setattr(pipeline, "load_sefd_file", lambda path: [])
+    monkeypatch.setattr(
+        pipeline,
+        "inject_noise",
+        lambda **kwargs: seeds.append(kwargs["random_seed"]) or {},
+    )
+    config = SimConfig(
+        seed=5,
+        noise_injection={"enabled": True, "sefd_file": str(sefd_path)},
+    )
+    ctx = _make_ctx(tmp_path, config)
+
+    pipeline._run_noise_injection(ctx, ctx.visibility_path, 700 * u.MHz)
+
+    assert seeds == [ctx.random_seed("noise")]
+    done = next(
+        m for m in ctx.manifest.milestones if m.name == "noise_injection_completed"
+    )
+    assert done.details["seed"] == 5
+    assert done.details["experimental"] is True

@@ -13,6 +13,7 @@ from skasim.utils import (
     NpEncoder,
     build_shadems_uv_coverage_argv,
     define_extra_units,
+    frequency_unit_to_hz,
     get_diameter,
     mapping_unit,
     shadems_uv_coverage_env,
@@ -215,3 +216,28 @@ def test_run_shadems_command_records_manifest_outputs(tmp_path, monkeypatch):
     assert (ctx.work_dir / "run_uvcoverage_shadems.log").read_text(
         encoding="utf-8"
     ) == "shadeMS ok\n"
+
+
+@pytest.mark.parametrize(
+    ("cunit", "scale"),
+    [
+        ("", 1.0),
+        ("Hz", 1.0),
+        ("kHz", 1e3),
+        ("MHz", 1e6),
+        ("GHz", 1e9),
+        ("MHZ", 1e6),
+        (" ghz ", 1e9),
+        (None, 1.0),
+    ],
+)
+def test_frequency_unit_to_hz(cunit, scale):
+    """FITS CUNIT strings for frequency axes convert to Hz, case-insensitively."""
+    assert frequency_unit_to_hz(cunit) == scale
+
+
+@pytest.mark.parametrize("cunit", ["m/s", "km/s", "deg", "furlong"])
+def test_frequency_unit_to_hz_rejects_non_frequency_units(cunit):
+    """A spectral axis in a non-frequency unit is rejected, not read as Hz."""
+    with pytest.raises(ValueError, match="frequency unit"):
+        frequency_unit_to_hz(cunit)

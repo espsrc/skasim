@@ -72,6 +72,24 @@ def test_write_per_channel_model_fits_creates_wsclean_named_planes(tmp_path):
             assert hdul[0].header["BUNIT"] == "Jy/pixel"
 
 
+def test_write_per_channel_model_fits_converts_ghz_axis_to_hz(tmp_path):
+    """A GHz cube gets per-channel frequencies in Hz, not GHz values labelled Hz."""
+    n_channels, pixels = 3, 8
+    cube_data = np.ones((n_channels, pixels, pixels), dtype=np.float32)
+    header = _build_spectral_header(n_channels=n_channels, pixels=pixels)
+    header["CRVAL3"] = 0.65
+    header["CDELT3"] = 0.0125
+    header["CUNIT3"] = "GHz"
+
+    paths = write_per_channel_model_fits(cube_data, header, tmp_path, "g", freq_axis=3)
+
+    for i, path in enumerate(paths):
+        channel_header = fits.getheader(path)
+        assert channel_header["CRVAL3"] == pytest.approx(650e6 + i * 12.5e6)
+        assert channel_header["CDELT3"] == pytest.approx(12.5e6)
+        assert channel_header["CUNIT3"] == "Hz"
+
+
 def test_write_per_channel_model_fits_rejects_missing_freq_keywords(tmp_path):
     """A header without CRVAL3/CDELT3 is rejected early."""
     cube_data = np.zeros((2, 4, 4), dtype=np.float32)
@@ -108,6 +126,85 @@ def test_build_wsclean_predict_argv_includes_predict_and_channels_out():
     assert "-name" in argv
     assert argv[argv.index("-name") + 1] == "line"
     assert argv[-1] == str(tmp_path)
+
+
+SIF_WSCLEAN = "singularity exec /opt/wsclean-3.10-dysco.sif wsclean"
+
+
+@pytest.mark.parametrize(
+    ("img_kwargs", "expected"),
+    [
+        # a container wrapper is kept whole (it used to become "singularity")
+        ({"wsclean_command": SIF_WSCLEAN}, SIF_WSCLEAN),
+        # native imaging flags after the executable are dropped for predict
+        ({"wsclean_command": "wsclean -pol V"}, "wsclean"),
+        ({"wsclean_command": f"{SIF_WSCLEAN} -pol V"}, SIF_WSCLEAN),
+        ({"wsclean_command": "/opt/bin/wsclean -pol V"}, "/opt/bin/wsclean"),
+        # a wrapper without a "wsclean" token is used verbatim
+        ({"wsclean_command": "run-wsclean.sh --site x"}, "run-wsclean.sh --site x"),
+        # an explicit predict command is used verbatim, flags included
+        (
+            {
+                "wsclean_command": "wsclean -pol V",
+                "wsclean_predict_command": "wsclean -j 4",
+            },
+            "wsclean -j 4",
+        ),
+    ],
+)
+def test_resolve_wsclean_predict_command(img_kwargs, expected):
+    from skasim.loaders.wsclean_predict import resolve_wsclean_predict_command
+
+    assert resolve_wsclean_predict_command(ImgConfig(**img_kwargs)) == expected
+
+
+def test_build_wsclean_predict_argv_keeps_container_wrapper():
+    """A container invocation is kept whole in front of -predict."""
+    argv = build_wsclean_predict_argv(
+        SIF_WSCLEAN, Path("vis.ms"), ImgConfig(pixels=64, fov_deg=0.2), "p", 4
+    )
+
+    assert argv[:5] == [
+        "singularity",
+        "exec",
+        "/opt/wsclean-3.10-dysco.sif",
+        "wsclean",
+        "-predict",
+    ]
+
+
+def test_inject_spectral_cube_uses_the_predict_command(tmp_path, monkeypatch):
+    """The spectral-cube path honours wsclean_predict_command like the others."""
+    from types import SimpleNamespace
+
+    header2d = _sin_header(64, 1e-3, (PHASE_CENTRE.ra.deg, PHASE_CENTRE.dec.deg))
+    cube, _ = _line_cube(header2d, (64, 64), PHASE_CENTRE)
+    captured = {}
+    monkeypatch.setattr(
+        "skasim.loaders.wsclean_predict.run_wsclean_predict",
+        lambda **kwargs: captured.update(kwargs),
+    )
+    img = ImgConfig(
+        pixels=64,
+        imager="wsclean",
+        wsclean_command="wsclean -pol V",
+        wsclean_predict_command=SIF_WSCLEAN,
+    )
+
+    report = inject_spectral_cube_with_wsclean_predict(
+        SimpleNamespace(work_dir=tmp_path),
+        SimpleNamespace(type="spectral_cube"),
+        0,
+        tmp_path / "vis.MS",
+        img,
+        cube,
+        _cube_header(header2d),
+        3,
+        phase_center=PHASE_CENTRE,
+    )
+
+    assert captured["wsclean_command"] == SIF_WSCLEAN
+    assert report["wsclean_command"] == SIF_WSCLEAN
 
 
 def test_merge_model_data_into_data_adds_model_to_data(monkeypatch, tmp_path):

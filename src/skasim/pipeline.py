@@ -6,8 +6,11 @@ import json
 import os
 import pickle
 import shutil
+import signal
 import subprocess
+import threading
 import time
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -15,6 +18,7 @@ from typing import Dict, List, Optional, Tuple
 import astropy.units as u
 import numpy as np
 from astropy.coordinates import SkyCoord
+from astropy.time import Time
 from loguru import logger
 
 from .config import (
@@ -41,7 +45,12 @@ from .noise import inject_noise, load_sefd_file
 from .primary_beam import GaussianStationBeam, angular_separation_deg, simulation_beam
 from .runtime import require_karabo_module
 from .sky import SkyModel, Source
-from .utils import build_shadems_uv_coverage_argv, get_diameter, run_shadems_command
+from .utils import (
+    build_shadems_uv_coverage_argv,
+    get_diameter,
+    parse_center_string,
+    run_shadems_command,
+)
 
 # --------------------------------------------------------------------------- #
 # workdir + logging
@@ -439,13 +448,14 @@ def _record_sky_layout(
 
 
 def parse_center(center_str: Optional[str], fallback: SkyCoord) -> SkyCoord:
+    """Return the configured centre, or ``fallback`` when none is set.
+
+    An unparseable string raises ValueError instead of silently using the
+    fallback.
+    """
     if center_str is None:
         return fallback
-    try:
-        coords_str = center_str.replace(",", " ").replace(":", " ")
-        return SkyCoord(coords_str, unit=(u.hourangle, u.deg))
-    except Exception:
-        return fallback
+    return parse_center_string(center_str)
 
 
 # --------------------------------------------------------------------------- #
@@ -459,7 +469,39 @@ def _load_sky_from_file(
     flux_scale: float = 1.0,
     frequency: Optional[u.Quantity] = None,
 ) -> SkyModel:
-    """Load SkyModel from pickle, fits, json, or karabo.mod."""
+    """Load SkyModel from pickle, fits, json, or karabo.mod, scaled by ``flux_scale``."""
+    sky_model = _read_sky_file(fpath, column_mapping, frequency)
+    _apply_flux_scale(sky_model, flux_scale)
+    return sky_model
+
+
+# Stokes I, Q, U, V columns of a Karabo source array (after ra, dec)
+_STOKES_COLUMNS = slice(2, 6)
+
+
+def _apply_flux_scale(sky_model: SkyModel, flux_scale: float) -> None:
+    """Multiply Stokes I, Q, U and V of every source in place by ``flux_scale``.
+
+    Scaling all four keeps each source's fractional polarization. Karabo
+    stores sources as a (possibly dask-backed) xarray.DataArray, which takes
+    the same in-place slice assignment as a NumPy array.
+    """
+    if flux_scale == 1.0:
+        return
+    sources = getattr(sky_model, "sources", None)
+    if sources is None or len(sources) == 0:
+        return
+    scaled = np.asarray(sources[:, _STOKES_COLUMNS], dtype=float) * flux_scale
+    sources[:, _STOKES_COLUMNS] = scaled
+    logger.info(f"Scaled Stokes I, Q, U, V of the sky model by {flux_scale:g}")
+
+
+def _read_sky_file(
+    fpath: str,
+    column_mapping: str,
+    frequency: Optional[u.Quantity],
+) -> SkyModel:
+    """Read an unscaled SkyModel from pickle, fits, json, or karabo.mod."""
     ext = os.path.splitext(fpath)[-1].lower()
 
     # pickle / karabo model
@@ -481,8 +523,6 @@ def _load_sky_from_file(
         sources: List[Source] = []
         for item in data:
             src = Source.from_json(item)
-            if flux_scale != 1.0:
-                src.I *= flux_scale
             if src.ref_freq == 0:
                 hz = frequency.to(u.Hz).value if frequency is not None else 0
                 src.ref_freq = hz * u.Hz
@@ -498,7 +538,7 @@ def _load_sky_from_file(
 
     # fits table or image
     if ext in (".fits", ".fit"):
-        return _load_sky_from_fits(fpath, column_mapping, flux_scale, frequency)
+        return _load_sky_from_fits(fpath, column_mapping, frequency)
 
     raise ValueError(f"Unsupported sky-file extension: {ext}")
 
@@ -506,14 +546,12 @@ def _load_sky_from_file(
 def _load_sky_from_fits(
     fpath: str,
     column_mapping: str,
-    flux_scale: float,
     frequency: Optional[u.Quantity],
 ) -> SkyModel:
     """try Karabo's get_sky_model_from_fits; fallback to our own loader when columns lack TUNIT."""
     loader = FitsCatalogLoader(
         fpath=fpath,
         column_mapping=column_mapping,
-        scale_I=flux_scale,
         ref_freq_hz=None,
         frequency=frequency,
     )
@@ -615,6 +653,7 @@ def build_sky_model(
         else:
             assert entry.catalog is not None
             sky_model, component_format = _load_sky_from_catalog(entry.catalog)
+            _apply_flux_scale(sky_model, entry.flux_scale)
         center = sky_model.get_center()
         n_srcs = len(sky_model.sources) if hasattr(sky_model, "sources") else None
         sky_details = {
@@ -622,6 +661,7 @@ def build_sky_model(
             "format": component_format,
             "n_sources": n_srcs,
             "model_entries": len(config.models),
+            "flux_scale": entry.flux_scale,
         }
         sky_details.update(_sky_flux_details(sky_model))
         ctx.add_milestone("sky_model_loaded", "completed", details=sky_details)
@@ -662,6 +702,7 @@ def build_sky_model(
             "path": str(ctx.sky_file_resolved),
             "format": config.sky_format,
             "n_sources": n_srcs,
+            "flux_scale": config.flux_scale,
         }
         sky_details.update(_sky_flux_details(sky_model))
         ctx.add_milestone("sky_model_loaded", "completed", details=sky_details)
@@ -675,15 +716,24 @@ def build_sky_model(
     # 2) built-in catalog (legacy path)
     if config.catalog is not None:
         sky_model, fmt = _load_sky_from_catalog(config.catalog)
+        _apply_flux_scale(sky_model, config.flux_scale)
         center = sky_model.get_center()
         n_srcs = len(sky_model.sources) if hasattr(sky_model, "sources") else None
-        sky_details = {"format": fmt, "n_sources": n_srcs}
+        sky_details = {
+            "format": fmt,
+            "n_sources": n_srcs,
+            "flux_scale": config.flux_scale,
+        }
         sky_details.update(_sky_flux_details(sky_model))
         ctx.add_milestone("sky_model_loaded", "completed", details=sky_details)
         return sky_model, center
 
     # 3) FITS image ingestion (legacy path)
     if config.fits_image is not None:
+        logger.warning(
+            "fits_image is deprecated and will be removed in a future release; "
+            "use a static_stokes_maps model entry instead."
+        )
         from .loaders import FitsImageLoader
 
         fpath = Path(config.fits_image)
@@ -718,6 +768,9 @@ def build_sky_model(
     stokes_u = config.stokes_u_jy or [0.0] * len(intensities)
     stokes_v = config.stokes_v_jy or [0.0] * len(intensities)
     n_sources = len(intensities)
+    reference = SkyCoord(source_ref.ra, source_ref.dec)
+    half_width = 0.4 * fov  # sources fill the central 80% of the field
+    rng = np.random.default_rng(ctx.random_seed("generated_sources"))
     sources: List[Source] = []
     for idx in range(n_sources):
         if idx == 0:
@@ -727,11 +780,14 @@ def build_sky_model(
             src.U = stokes_u[idx] * u.Jy
             src.V = stokes_v[idx] * u.Jy
         else:
-            x_coord = np.random.uniform(-fov.value / 2, fov.value / 2) * 0.8 * u.rad
-            y_coord = np.random.uniform(-fov.value / 2, fov.value / 2) * 0.8 * u.rad
+            # on-sky offsets, so the RA spread does not grow as 1/cos(dec)
+            position = reference.spherical_offsets_by(
+                rng.uniform(-1.0, 1.0) * half_width,
+                rng.uniform(-1.0, 1.0) * half_width,
+            )
             src = Source(
-                source_ref.ra + x_coord,
-                source_ref.dec + y_coord,
+                position.ra,
+                position.dec,
                 intensities[idx],
                 Q=stokes_q[idx] * u.Jy,
                 U=stokes_u[idx] * u.Jy,
@@ -746,7 +802,12 @@ def build_sky_model(
     arr = np.array([s.to_sky_model(reduced_form=not has_polarization) for s in sources])
     sky_model.add_point_sources(arr)
     center = sky_model.get_center()
-    sky_details = {"format": "random", "n_sources": n_sources, "reference": "HCG16"}
+    sky_details = {
+        "format": "random",
+        "n_sources": n_sources,
+        "reference": "HCG16",
+        "seed": ctx.manifest.seed,
+    }
     sky_details.update(_sky_flux_details(sky_model))
     ctx.add_milestone("sky_model_loaded", "completed", details=sky_details)
     return sky_model, center
@@ -759,6 +820,9 @@ def build_observation(
     sky_center: Optional[SkyCoord] = None,
 ) -> tuple:
     """Return (observation, frequency, bandwidth, n_channels, delta_freq, start_freq).
+
+    ``start_freq`` is the centre of the first channel, as OSKAR expects; the
+    channel centres are then symmetric about ``observation.frequency_mhz``.
 
     ``sky_center`` is the sky model's own centre, before any ``SimConfig.center``
     override is applied to ``center``. When omitted it defaults to ``center``, so
@@ -777,13 +841,21 @@ def build_observation(
     delta_freq = df_mhz * u.MHz
     seconds = config.observation.observation_time_s
 
-    start_freq = freq - n_channels * delta_freq / 2
-    end_freq = start_freq + n_channels * delta_freq
+    band_low = freq - n_channels * delta_freq / 2
+    band_high = band_low + n_channels * delta_freq
+    # OSKAR's start_frequency_hz is the centre of the first channel
+    start_freq = band_low + delta_freq / 2
+    last_centre = start_freq + (n_channels - 1) * delta_freq
 
-    # best observation time (culmination)
-    obs_time = source_ref_get_best_observation_time(center, telescope)
+    if obs.start_time is not None:
+        obs_time = Time(obs.start_time, scale="utc")
+        start_time_source = "config"
+    else:
+        # culmination of the phase centre on today's date
+        obs_time = source_ref_get_best_observation_time(center, telescope)
+        start_time_source = "culmination_today"
     start_time_utc = obs_time.strftime("%Y-%m-%d %H:%M:%S")
-    logger.info(f"Observation start: {start_time_utc} UTC")
+    logger.info(f"Observation start: {start_time_utc} UTC ({start_time_source})")
     n_timesteps = max(1, int(seconds / 7.997))
 
     observation = observation_module.Observation(
@@ -802,13 +874,16 @@ def build_observation(
         "completed",
         details={
             "frequency_mhz": obs.frequency_mhz,
-            "min_frequency_mhz": start_freq.to(u.MHz).value,
-            "max_frequency_mhz": end_freq.to(u.MHz).value,
+            "min_frequency_mhz": band_low.to(u.MHz).value,
+            "max_frequency_mhz": band_high.to(u.MHz).value,
+            "first_channel_centre_mhz": start_freq.to(u.MHz).value,
+            "last_channel_centre_mhz": last_centre.to(u.MHz).value,
             "bandwidth_mhz": bw_mhz,
             "n_channels": n_channels,
             "channel_width_mhz": df_mhz,
             "observation_time_s": seconds,
             "start_time_utc": start_time_utc,
+            "start_time_source": start_time_source,
             "n_timesteps": n_timesteps,
             "phase_center_ra_deg": center.ra.to(u.deg).value,
             "phase_center_dec_deg": center.dec.to(u.deg).value,
@@ -885,7 +960,9 @@ def run_simulation(
             if config.noise_rms_start is not None:
                 # numeric station RMS override (calibration recipe)
                 start = config.noise_rms_start
-                end = config.noise_rms_end if config.noise_rms_end is not None else start
+                end = (
+                    config.noise_rms_end if config.noise_rms_end is not None else start
+                )
                 params["noise_rms"] = "Range"
                 params["noise_rms_start"] = start
                 params["noise_rms_end"] = end
@@ -916,6 +993,10 @@ def _run_noise_injection(
 ) -> None:
     """Inject realistic per-baseline thermal noise into the visibility MS."""
     config = ctx.config
+    logger.warning(
+        "Noise injection is experimental: the SEFD table is user-supplied and "
+        "not validated against the telescope, and the feature will move to Karabo"
+    )
     ctx.add_milestone("noise_injection_started", "started")
     t0 = time.time()
     try:
@@ -927,27 +1008,32 @@ def _run_noise_injection(
 
         delta_nu_mhz = config.observation.channel_width_mhz
         if delta_nu_mhz is None:
-            raise ValueError("observation.channel_width_mhz is required for noise injection")
+            raise ValueError(
+                "observation.channel_width_mhz is required for noise injection"
+            )
         delta_nu_hz = delta_nu_mhz * 1e6
         logger.info(
             f"Injecting thermal noise: SEFD={sefd_path.name}, "
             f"eta_c={config.noise_injection.eta_c}, "
-            f"delta_nu={delta_nu_hz/1e6:.3f} MHz"
+            f"delta_nu={delta_nu_hz / 1e6:.3f} MHz"
         )
         summary = inject_noise(
             ms_path=visibility_path,
             sefd_antennas=sefd_antennas,
             delta_nu_hz=delta_nu_hz,
             eta_c=config.noise_injection.eta_c,
+            random_seed=ctx.random_seed("noise"),
         )
         ctx.add_milestone(
             "noise_injection_completed",
             "completed",
             elapsed_s=time.time() - t0,
             details={
+                "experimental": True,
                 "sefd_file": str(sefd_path),
                 "eta_c": config.noise_injection.eta_c,
                 "delta_nu_hz": delta_nu_hz,
+                "seed": ctx.manifest.seed,
                 "summary": summary,
             },
         )
@@ -1185,10 +1271,15 @@ def _run_imaging_pass(
 
 
 def run(config: SimConfig) -> None:
-    """Execute the full simulation pipeline from a SimConfig."""
-    import matplotlib
+    """Execute the full simulation pipeline from a SimConfig.
 
-    from .weblog import render_weblog
+    The run record is finalised exactly once. Any failure of the simulation
+    stages, including Ctrl-C and SIGTERM, marks the run failed and re-raises the
+    original exception. Once the stages finish the run stays completed: a
+    weblog or summary failure after that point is logged and recorded as a
+    milestone, never turned into a failed run.
+    """
+    import matplotlib
 
     matplotlib.use("Agg", force=True)
 
@@ -1196,124 +1287,185 @@ def run(config: SimConfig) -> None:
     ctx = create_run_context(config)
 
     try:
-        logger.info(f"Telescope : {config.telescope}")
-        logger.info(f"Frequency : {config.observation.frequency_mhz} MHz")
-        logger.info(f"Bandwidth : {config.observation.bandwidth_mhz} MHz")
-        logger.info(f"Channels  : {config.observation.n_channels}")
-        logger.info(f"Obs time  : {config.observation.observation_time_s} s")
-        logger.info(f"Imager(s) : {', '.join(img.imager for img in config.imaging)}")
-
-        telescope = build_telescope(ctx)
-        telescope_png = (
-            ctx.work_dir
-            / f"{ctx.work_dir.name}_{config.telescope}_{config.telescope_version or ''}_telescope.png"
-        )
-        try:
-            telescope.plot_telescope(file=str(telescope_png))
-        finally:
-            import matplotlib.pyplot as plt
-
-            plt.close("all")
-        ctx.manifest.add_output(
-            "plot",
-            str(telescope_png.relative_to(ctx.work_dir)),
-            role="telescope",
-        )
-
-        # Resolve per-block image geometry once we have a telescope.
-        diffraction_fov_deg, _beam_arcsec, _upper_frequency_hz, geometries = (
-            _resolve_run_geometry(ctx, telescope)
-        )
-        effective_images = [
-            _effective_img_config(img, geometries[img.tag])
-            for img in ctx.config.imaging
-        ]
-        freq = config.observation.frequency_mhz * u.MHz
-        simulation_fov_deg = _simulation_fov_deg(diffraction_fov_deg, geometries)
-        simulation_fov = simulation_fov_deg * u.deg
-        logger.info(
-            "Simulation FoV: {:.4f} deg (covers diffraction limit and all image blocks)",
-            simulation_fov.to(u.deg).value,
-        )
-
-        sky_model, sky_center = build_sky_model(ctx, simulation_fov)
-        center = parse_center(config.center, sky_center)
-        logger.info(f"Centre    : {center.to_string('hmsdms')}")
-        _record_sky_layout(ctx, center, simulation_fov, freq, sky_model=sky_model)
-        try:
-            from .imaging import write_sky_model_previews
-
-            for path, role in write_sky_model_previews(
-                sky_model,
-                center,
-                simulation_fov,
-                ctx.work_dir,
-                ctx.work_dir.name,
-            ):
-                ctx.manifest.add_output("plot", path, role=role)
-            write_image_model_previews(ctx, simulation_fov, center)
-        except Exception as exc:
-            logger.warning(f"Sky model previews failed: {exc}")
-            logger.exception("Sky model preview traceback")
-            ctx.add_milestone(
-                "sky_model_previews_failed", "failed", details={"error": str(exc)}
-            )
-
-        observation, _, bandwidth, n_channels, delta_freq, start_freq = (
-            build_observation(ctx, center, telescope, sky_center=sky_center)
-        )
-        logger.info(f"StartFreq : {start_freq.to(u.MHz).value:.3f} MHz")
-        logger.info(f"DeltaFreq : {delta_freq.to(u.MHz).value:.3f} MHz")
-        logger.info(f"N channels: {n_channels}")
-
-        # phase 1: simulation (includes model injection)
-        visibility_path = _run_simulation_phase(
-            ctx,
-            telescope,
-            observation,
-            sky_model,
-            center,
-            simulation_fov,
-            effective_images,
-        )
-
-        # realistic thermal-noise injection (post-simulation, post-model injection)
-        if config.noise_injection.enabled:
-            _run_noise_injection(ctx, visibility_path, freq)
-
-        # UV coverage (shadeMS) — once per run, before imaging
-        if config.uv_coverage:
-            _run_uv_coverage(ctx, visibility_path)
-
-        # phase 2: batch imaging
-        _record_imaging_spectral_modes(ctx, effective_images)
-        for img_config in effective_images:
-            _run_imaging_pass(ctx, visibility_path, img_config, freq, center)
-
-        ctx.manifest.mark_completed()
-        ctx.manifest.add_output("weblog", ctx.weblog_path.name)
-        ctx.save_manifest()
-
-        render_weblog(ctx.manifest, ctx.work_dir)
-        logger.info(f"Weblog written to {ctx.weblog_path}")
-
-        # spectral-cube summary
-        if has_spectral_cube_model(config):
-            _log_spectral_cube_summary(ctx)
-
-        elapsed = time.time() - t0
-        logger.info(f"Done. Elapsed: {elapsed:.1f} s")
-
-    except Exception as exc:
-        ctx.manifest.mark_failed(str(exc))
-        ctx.manifest.add_output("weblog", ctx.weblog_path.name)
-        ctx.save_manifest()
-        render_weblog(ctx.manifest, ctx.work_dir)
-        logger.info(f"Failure weblog written to {ctx.weblog_path}")
+        with _sigterm_raises_system_exit():
+            _run_stages(ctx)
+    except BaseException as exc:
+        _finalise_failed_run(ctx, exc)
         raise
+
+    ctx.manifest.mark_completed()
+    ctx.manifest.add_output("weblog", ctx.weblog_path.name)
+    ctx.save_manifest()
+    _render_weblog_safely(ctx)
+
+    if has_spectral_cube_model(config):
+        try:
+            _log_spectral_cube_summary(ctx)
+        except Exception as exc:
+            logger.warning(f"Spectral-cube summary failed: {exc}")
 
     elapsed = time.time() - t0
     logger.info(f"Done. Elapsed: {elapsed:.1f} s")
+
+
+@contextmanager
+def _sigterm_raises_system_exit():
+    """Turn SIGTERM into SystemExit so a terminated run is marked failed.
+
+    Only the main thread can install signal handlers; elsewhere this is a no-op.
+    The previous handler is restored on exit.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _handler(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    previous = signal.signal(signal.SIGTERM, _handler)
+    try:
+        yield
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _failure_message(exc: BaseException) -> str:
+    """Return a readable error string, also for exceptions without a message."""
+    text = str(exc)
+    return text if text else type(exc).__name__
+
+
+def _finalise_failed_run(ctx: RunContext, exc: BaseException) -> None:
+    """Mark the run failed and render the failure weblog without masking exc."""
+    ctx.manifest.mark_failed(_failure_message(exc))
+    ctx.manifest.add_output("weblog", ctx.weblog_path.name)
+    try:
+        ctx.save_manifest()
+    except Exception as save_exc:
+        logger.error(f"Could not save the failed-run manifest: {save_exc}")
+    if _render_weblog_safely(ctx):
+        logger.info(f"Failure weblog written to {ctx.weblog_path}")
+
+
+def _render_weblog_safely(ctx: RunContext) -> bool:
+    """Render the weblog; on error log it, record a milestone and return False."""
+    from .weblog import render_weblog
+
+    try:
+        render_weblog(ctx.manifest, ctx.work_dir)
+    except Exception as exc:
+        logger.error(f"Weblog rendering failed: {exc}")
+        logger.exception("Weblog rendering traceback")
+        ctx.manifest.outputs = [
+            output for output in ctx.manifest.outputs if output.kind != "weblog"
+        ]
+        try:
+            ctx.add_milestone(
+                "weblog_render_failed", "failed", details={"error": str(exc)}
+            )
+        except Exception as save_exc:
+            logger.error(f"Could not save the manifest: {save_exc}")
+        return False
+    logger.info(f"Weblog written to {ctx.weblog_path}")
+    return True
+
+
+def _run_stages(ctx: RunContext) -> None:
+    """Run the simulation stages, from telescope to imaging."""
+    config = ctx.config
+    logger.info(f"Telescope : {config.telescope}")
+    logger.info(f"Frequency : {config.observation.frequency_mhz} MHz")
+    logger.info(f"Bandwidth : {config.observation.bandwidth_mhz} MHz")
+    logger.info(f"Channels  : {config.observation.n_channels}")
+    logger.info(f"Obs time  : {config.observation.observation_time_s} s")
+    logger.info(f"Imager(s) : {', '.join(img.imager for img in config.imaging)}")
+
+    telescope = build_telescope(ctx)
+    telescope_png = (
+        ctx.work_dir
+        / f"{ctx.work_dir.name}_{config.telescope}_{config.telescope_version or ''}_telescope.png"
+    )
+    try:
+        telescope.plot_telescope(file=str(telescope_png))
+    finally:
+        import matplotlib.pyplot as plt
+
+        plt.close("all")
+    ctx.manifest.add_output(
+        "plot",
+        str(telescope_png.relative_to(ctx.work_dir)),
+        role="telescope",
+    )
+
+    # Resolve per-block image geometry once we have a telescope.
+    diffraction_fov_deg, _beam_arcsec, _upper_frequency_hz, geometries = (
+        _resolve_run_geometry(ctx, telescope)
+    )
+    effective_images = [
+        _effective_img_config(img, geometries[img.tag]) for img in ctx.config.imaging
+    ]
+    freq = config.observation.frequency_mhz * u.MHz
+    simulation_fov_deg = _simulation_fov_deg(diffraction_fov_deg, geometries)
+    simulation_fov = simulation_fov_deg * u.deg
+    logger.info(
+        "Simulation FoV: {:.4f} deg (covers diffraction limit and all image blocks)",
+        simulation_fov.to(u.deg).value,
+    )
+
+    sky_model, sky_center = build_sky_model(ctx, simulation_fov)
+    center = parse_center(config.center, sky_center)
+    logger.info(f"Centre    : {center.to_string('hmsdms')}")
+    _record_sky_layout(ctx, center, simulation_fov, freq, sky_model=sky_model)
+    try:
+        from .imaging import write_sky_model_previews
+
+        for path, role in write_sky_model_previews(
+            sky_model,
+            center,
+            simulation_fov,
+            ctx.work_dir,
+            ctx.work_dir.name,
+        ):
+            ctx.manifest.add_output("plot", path, role=role)
+        write_image_model_previews(ctx, simulation_fov, center)
+    except Exception as exc:
+        logger.warning(f"Sky model previews failed: {exc}")
+        logger.exception("Sky model preview traceback")
+        ctx.add_milestone(
+            "sky_model_previews_failed", "failed", details={"error": str(exc)}
+        )
+
+    observation, _, bandwidth, n_channels, delta_freq, start_freq = build_observation(
+        ctx, center, telescope, sky_center=sky_center
+    )
+    logger.info(f"StartFreq : {start_freq.to_value(u.MHz):.3f} MHz (chan 0 centre)")
+    logger.info(f"DeltaFreq : {delta_freq.to(u.MHz).value:.3f} MHz")
+    logger.info(f"N channels: {n_channels}")
+
+    # phase 1: simulation (includes model injection)
+    visibility_path = _run_simulation_phase(
+        ctx,
+        telescope,
+        observation,
+        sky_model,
+        center,
+        simulation_fov,
+        effective_images,
+    )
+
+    # realistic thermal-noise injection (post-simulation, post-model injection)
+    if config.noise_injection.enabled:
+        _run_noise_injection(ctx, visibility_path, freq)
+
+    # UV coverage (shadeMS) — once per run, before imaging
+    if config.uv_coverage:
+        _run_uv_coverage(ctx, visibility_path)
+
+    # phase 2: batch imaging
+    _record_imaging_spectral_modes(ctx, effective_images)
+    for img_config in effective_images:
+        _run_imaging_pass(ctx, visibility_path, img_config, freq, center)
 
 
 def _log_spectral_cube_summary(ctx: RunContext) -> None:
