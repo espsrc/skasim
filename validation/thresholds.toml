@@ -1,0 +1,41 @@
+# Pass/fail tolerances of the end-to-end validation suite.
+#
+# Tightening or loosening a value is a deliberate change: say why in the
+# commit. All inputs are noiseless except the noise case, so the tolerances
+# only absorb CLEAN and gridding errors.
+
+[run]
+# skasim's recorded primary-beam field FWHM against max(1.25 lambda/D, image FOVs)
+beam_fwhm_rel = 0.05
+# sum of the CLEAN model image against the sum of all apparent input fluxes
+total_flux_rel = 0.15
+# hard limit per case; a case that exceeds it is reported as TIMEOUT
+case_timeout_s = 240
+# soft limit for the whole suite; exceeding it is a warning, not a failure
+budget_s = 1200
+
+[catalogue]
+# Gaussian-fit integrated flux against the beam-attenuated, band-averaged truth
+flux_rel = 0.10
+# fitted position offset, as a fraction of the geometric-mean restoring beam
+position_beam_fraction = 0.2
+# in the noise case, only sources expected above this S/N are checked
+min_snr = 50
+
+[extended]
+# aperture flux of discs, blobs and maps (aperture = source + 2 beam FWHM)
+flux_rel = 0.15
+# spectral index from the WSClean output channels, after beam correction
+alpha_abs = 0.15
+# Pearson correlation of the restored map with the model convolved to the beam
+correlation_min = 0.9
+
+[line]
+# line peak must fall within this many output channels of the true centre
+peak_channels = 1
+# integrated line flux (sum over channels) against the true line integral
+flux_rel = 0.15
+
+[noise]
+# measured residual rms against the radiometer-equation prediction from the MS
+rms_rel = 0.15
