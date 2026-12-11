@@ -172,6 +172,7 @@ cython_debug/
 
 **.MS
 **.png
+!docs/_static/*.png
 **.json
 index.sh
 run_all.sh

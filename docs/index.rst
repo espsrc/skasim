@@ -2,9 +2,10 @@ skasim
 ======
 
 .. image:: _static/skasim-logo.png
-   :width: 240px
+   :width: 480px
    :align: center
    :alt: skasim logo
+   :class: skasim-hero
 
 A simulation package for SKA-era radio interferometry.
 

@@ -1,0 +1,4 @@
+/* breathing room between the landing-page logo and the first paragraph */
+.rst-content img.skasim-hero {
+    margin-bottom: 2em;
+}
