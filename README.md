@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/_static/skasim-logo.png" width="240" alt="skasim logo">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/_static/skasim-logo-dark.png">
+    <img src="docs/_static/skasim-logo.png" width="480" alt="skasim logo">
+  </picture>
 </p>
 
 # skasim — Spanish SRC SKA Simulator
