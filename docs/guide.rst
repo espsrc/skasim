@@ -374,6 +374,20 @@ Spectral cubes
    recorded but not converted (velocity axes and frame conversion:
    `issue #50 <https://github.com/espsrc/skasim/issues/50>`_).
 
+Memory
+   A spectral cube is held in memory whole. The input cube is read and
+   resampled onto the MS channel grid as float32, so the peak while
+   resampling is about the input cube plus the resampled cube
+   (:math:`N_x N_y N_{\rm MS} \times 4` bytes). Placing it on the predict
+   grid then takes about twice the resampled cube, or about 4.5 times when it
+   must be regridded and emission fills the cube (line sources, which are
+   cropped, need much less). For example, a 1024² cube with 512 channels
+   (2.1 GB) resampled onto 128 MS channels peaks at about 2.7 GB. Continuum
+   I+α and static Stokes I models are processed one channel at a time: a few
+   model planes, independent of the channel count. These figures cover
+   ``skasim``'s own arrays (measured with ``tracemalloc``); WSClean's predict
+   memory comes on top.
+
 WSClean predict settings
    Threads and the WSClean command for prediction come from the first
    ``wsclean`` imaging block (or the first imaging block when none uses
