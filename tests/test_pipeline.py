@@ -1355,6 +1355,73 @@ def _capture_simulation_params(monkeypatch) -> dict:
     return captured
 
 
+def _stub_telescope_constructor(monkeypatch, tm_path):
+    """Make build_telescope return a fake Karabo telescope stored at ``tm_path``."""
+    telescope = MagicMock(path=str(tm_path), antennas=None)
+    telescope_module = MagicMock()
+    telescope_module.Telescope.constructor.return_value = telescope
+
+    def fake_require(module_name):
+        if module_name == "karabo.simulation.telescope":
+            return telescope_module
+        if module_name == "karabo.simulator_backend":
+            return MagicMock(SimulatorBackend=MagicMock(OSKAR="OSKAR"))
+        raise AssertionError(module_name)
+
+    monkeypatch.setattr("skasim.pipeline.require_karabo_module", fake_require)
+    return telescope
+
+
+def test_build_telescope_rejects_rms_without_telescope_noise_files(
+    tmp_path, monkeypatch
+):
+    """rms=true needs OSKAR rms.txt files; Karabo's models ship none."""
+    from skasim.pipeline import build_telescope
+
+    tm = tmp_path / "meerkat.tm"
+    (tm / "station000").mkdir(parents=True)
+    _stub_telescope_constructor(monkeypatch, tm)
+    ctx = create_run_context(SimConfig(output_dir=str(tmp_path / "sim"), rms=True))
+
+    with pytest.raises(ValueError, match="rms.txt"):
+        build_telescope(ctx)
+
+
+@pytest.mark.parametrize("where", ["", "station000"])
+def test_build_telescope_accepts_rms_with_telescope_noise_files(
+    tmp_path, monkeypatch, where
+):
+    """A telescope model with rms.txt at telescope or station level is accepted."""
+    from skasim.pipeline import build_telescope
+
+    tm = tmp_path / "custom.tm"
+    (tm / "station000").mkdir(parents=True)
+    (tm / where / "rms.txt").write_text("1.0\n")
+    telescope = _stub_telescope_constructor(monkeypatch, tm)
+    ctx = create_run_context(SimConfig(output_dir=str(tmp_path / "sim"), rms=True))
+
+    assert build_telescope(ctx) is telescope
+
+
+@pytest.mark.parametrize("mode", ["range_override", "no_rms"])
+def test_build_telescope_skips_noise_file_check_when_unused(
+    tmp_path, monkeypatch, mode
+):
+    """The check applies only when OSKAR would read telescope-model noise."""
+    from skasim.pipeline import build_telescope
+
+    tm = tmp_path / "meerkat.tm"
+    tm.mkdir()
+    telescope = _stub_telescope_constructor(monkeypatch, tm)
+    overrides = {
+        "range_override": {"rms": True, "noise_rms_start": 1e-3},
+        "no_rms": {"rms": False},
+    }[mode]
+    config = SimConfig(output_dir=str(tmp_path / "sim"), **overrides)
+
+    assert build_telescope(create_run_context(config)) is telescope
+
+
 @pytest.mark.parametrize("seed", [0, 7, 2**31 - 1, 2**31, 2**32 - 1, 2**40])
 def test_oskar_noise_seed_is_in_oskar_range(seed):
     """OSKAR accepts noise seeds in [1, 2**31 - 1] only; 0 and >= 2**31 fail."""

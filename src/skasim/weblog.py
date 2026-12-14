@@ -622,7 +622,7 @@ def _noise_summary(manifest: RunManifest) -> dict:
                 f"{_format_jy_amount(end)} RMS"
             )
     else:
-        detail = "Telescope model (per-station SEFD-based RMS)"
+        detail = "OSKAR telescope-model station RMS (rms.txt)"
     return {"enabled": True, "detail": detail}
 
 

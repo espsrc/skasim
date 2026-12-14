@@ -905,3 +905,28 @@ def test_weblog_shows_run_seed(tmp_path):
     html = render_weblog(manifest, tmp_path)
 
     assert "seed 1234567" in html
+
+
+@pytest.mark.parametrize(
+    "overrides, expected",
+    [
+        ({"rms": True}, "OSKAR telescope-model station RMS (rms.txt)"),
+        ({"noise_rms_start": 1e-3}, "Fixed override: 1.000 mJy RMS"),
+        ({}, None),
+    ],
+)
+def test_noise_summary_describes_oskar_noise_source(overrides, expected):
+    """The OSKAR noise row names the actual source of the station RMS."""
+    from skasim.weblog import _noise_summary
+
+    manifest = RunManifest(
+        run_id="r",
+        started_at=datetime.now(timezone.utc),
+        config=SimConfig(**overrides),
+    )
+    summary = _noise_summary(manifest)
+    if expected is None:
+        assert summary == {"enabled": False}
+    else:
+        assert summary == {"enabled": True, "detail": expected}
+    assert "SEFD" not in summary.get("detail", "")

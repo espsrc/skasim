@@ -81,6 +81,8 @@ def build_telescope(ctx: RunContext):
     else:
         logger.info(f"Telescope {config.telescope}  (no version)")
     telescope = telescope_module.Telescope.constructor(config.telescope, **kwargs)
+    if config.rms and config.noise_rms_start is None:
+        _require_telescope_noise_files(telescope, config.telescope)
     details = {"name": config.telescope, "version": config.telescope_version}
     try:
         if hasattr(telescope, "antennas") and telescope.antennas is not None:
@@ -99,6 +101,24 @@ def build_telescope(ctx: RunContext):
         details=details,
     )
     return telescope
+
+
+def _require_telescope_noise_files(telescope, name: str) -> None:
+    """Fail unless the OSKAR telescope model carries station noise (rms.txt).
+
+    ``rms=true`` without ``noise_rms_start`` asks OSKAR for the noise RMS stored
+    in the telescope model. Without any ``rms.txt`` OSKAR adds no noise and the
+    run would silently be noiseless; Karabo's bundled models ship none.
+    """
+    tm_path = getattr(telescope, "path", None)
+    if tm_path is not None and any(Path(tm_path).rglob("rms.txt")):
+        return
+    raise ValueError(
+        f"rms=true reads station noise from the OSKAR telescope model, but the "
+        f"{name} model ({tm_path}) has no rms.txt files, so the simulation would "
+        f"be noiseless. Set noise_rms_start (and noise_rms_end) for a fixed "
+        f"station RMS, or use noise_injection for SEFD-based noise."
+    )
 
 
 def resolve_telescope_version(telescope_module, telescope: str, version: str):

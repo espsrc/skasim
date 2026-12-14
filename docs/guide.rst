@@ -70,8 +70,11 @@ Top-level run settings:
   generated sources and for injected noise. When omitted, a seed is drawn at
   the start of the run. The effective seed is recorded as ``seed`` in the run
   manifest and shown in the weblog; pass it back to reproduce the run.
-- ``rms`` / ``rms_value`` / ``rms_sigma`` (legacy noise toggle): Simple noise flag
-  and level in Jy.
+- ``rms`` (bool): Enable OSKAR station noise. Without ``noise_rms_start`` the
+  RMS is read from ``rms.txt`` files in the OSKAR telescope model. Karabo's
+  bundled models ship none, so the run is rejected rather than silently
+  noiseless; set ``noise_rms_start`` or use ``noise_injection`` instead.
+- ``rms_value`` / ``rms_sigma``: Unused legacy fields.
 - ``noise_rms_start`` / ``noise_rms_end`` (Optional[float]): OSKAR station-noise
   override in Jy. When set, the simulation uses a noise ``Range`` with these
   values instead of the telescope model noise. OSKAR's noise seed is derived
