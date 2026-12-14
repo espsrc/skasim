@@ -1333,6 +1333,66 @@ def test_run_simulation_does_not_rebuild_observation(tmp_path, monkeypatch):
     assert FakeInterferometerSimulation.params["gauss_beam_fwhm_deg"] == 0.2
 
 
+def _capture_simulation_params(monkeypatch) -> dict:
+    """Stub Karabo's InterferometerSimulation and return the captured params."""
+    captured: dict = {}
+
+    class FakeInterferometerSimulation:
+        def __init__(self, **params):
+            captured.update(params)
+
+        def run_simulation(self, **kwargs):
+            pass
+
+    def fake_require(module_name):
+        if module_name == "karabo.simulation.interferometer":
+            return MagicMock(InterferometerSimulation=FakeInterferometerSimulation)
+        if module_name == "karabo.simulator_backend":
+            return MagicMock(SimulatorBackend=MagicMock(OSKAR="OSKAR"))
+        raise AssertionError(module_name)
+
+    monkeypatch.setattr("skasim.pipeline.require_karabo_module", fake_require)
+    return captured
+
+
+@pytest.mark.parametrize("seed", [0, 7, 2**31 - 1, 2**31, 2**32 - 1, 2**40])
+def test_oskar_noise_seed_is_in_oskar_range(seed):
+    """OSKAR accepts noise seeds in [1, 2**31 - 1] only; 0 and >= 2**31 fail."""
+    from skasim.pipeline import oskar_noise_seed
+
+    assert 1 <= oskar_noise_seed(seed) <= 2**31 - 1
+
+
+def test_run_simulation_seeds_oskar_noise_from_run_seed(tmp_path, monkeypatch):
+    """OSKAR station noise is reproducible: its seed derives from the run seed."""
+    from skasim.pipeline import oskar_noise_seed
+
+    captured = _capture_simulation_params(monkeypatch)
+    config = SimConfig(output_dir=str(tmp_path / "sim"), seed=42, noise_rms_start=1e-3)
+    ctx = create_run_context(config)
+
+    run_simulation(ctx, object(), object(), MagicMock(), fov_sim=0.2 * u.deg)
+
+    expected = oskar_noise_seed(ctx.random_seed("noise"))
+    assert captured["noise_enable"] is True
+    assert captured["noise_seed"] == expected
+    milestone = [m for m in ctx.manifest.milestones if m.name == "oskar_noise"][0]
+    assert milestone.details["noise_seed"] == expected
+    assert milestone.details["noise_rms_start_jy"] == 1e-3
+
+
+def test_run_simulation_without_noise_sets_no_seed(tmp_path, monkeypatch):
+    """Noiseless runs leave Karabo's noise settings untouched."""
+    captured = _capture_simulation_params(monkeypatch)
+    ctx = create_run_context(SimConfig(output_dir=str(tmp_path / "sim")))
+
+    run_simulation(ctx, object(), object(), MagicMock(), fov_sim=0.2 * u.deg)
+
+    assert "noise_enable" not in captured
+    assert "noise_seed" not in captured
+    assert not [m for m in ctx.manifest.milestones if m.name == "oskar_noise"]
+
+
 # --------------------------------------------------------------------------- #
 # batch imaging
 # --------------------------------------------------------------------------- #

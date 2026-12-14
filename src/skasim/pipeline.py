@@ -914,6 +914,15 @@ def run_beam(fov_sim: u.Quantity, freq: u.Quantity) -> GaussianStationBeam:
     return simulation_beam(fov_sim.to(u.deg).value, freq.to(u.Hz).value)
 
 
+# OSKAR's settings tree accepts integer noise seeds in [1, 2**31 - 1] only.
+_OSKAR_MAX_SEED = 2**31 - 1
+
+
+def oskar_noise_seed(seed: int) -> int:
+    """Map a non-negative seed onto the range OSKAR accepts for station noise."""
+    return seed % _OSKAR_MAX_SEED + 1
+
+
 def run_simulation(
     ctx: RunContext,
     telescope,
@@ -969,6 +978,18 @@ def run_simulation(
                 logger.info(f"noise_rms override: Range {start:.6e} – {end:.6e} Jy")
             else:
                 params["noise_rms"] = "Telescope model"
+            params["noise_seed"] = oskar_noise_seed(ctx.random_seed("noise"))
+            ctx.add_milestone(
+                "oskar_noise",
+                "completed",
+                details={
+                    "noise_rms": params["noise_rms"],
+                    "noise_rms_start_jy": params.get("noise_rms_start"),
+                    "noise_rms_end_jy": params.get("noise_rms_end"),
+                    "noise_seed": params["noise_seed"],
+                    "seed": ctx.manifest.seed,
+                },
+            )
 
     simulation = interferometer_module.InterferometerSimulation(**params)
     simulation.run_simulation(

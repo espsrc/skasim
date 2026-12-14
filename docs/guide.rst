@@ -74,7 +74,8 @@ Top-level run settings:
   and level in Jy.
 - ``noise_rms_start`` / ``noise_rms_end`` (Optional[float]): OSKAR station-noise
   override in Jy. When set, the simulation uses a noise ``Range`` with these
-  values instead of the telescope model noise.
+  values instead of the telescope model noise. OSKAR's noise seed is derived
+  from the run ``seed`` and recorded in the ``oskar_noise`` milestone.
 - ``noise_injection`` (:class:`~skasim.config.NoiseInjectionConfig`,
   experimental): Per-baseline thermal noise from per-antenna SEFDs, added after
   the simulation. See :ref:`sefd-noise-injection`.
