@@ -94,6 +94,14 @@ def test_get_diameter_mixed_case_key(name):
     assert get_diameter(name) == DIAMETERS["e-MERLIN"]
 
 
+@pytest.mark.parametrize(
+    "name, metres", [("ALMA", 12.0), ("SMA", 6.0), ("MEERKAT", 13.5), ("VLA", 25.0)]
+)
+def test_get_diameter_matches_published_dish_sizes(name, metres):
+    """Dish diameters set the primary-beam FWHM, so they must match the arrays."""
+    assert get_diameter(name).to_value(u.m) == pytest.approx(metres)
+
+
 def test_get_diameter_ska_fallback_low():
     assert get_diameter("SKA1-LOW") == DIAMETERS["SKA1LOW"]
 

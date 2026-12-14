@@ -105,7 +105,7 @@ class NpEncoder(json.JSONEncoder):
 
 # TODO: define elsewhere or check if karabo provides
 DIAMETERS = {
-    "ALMA": 25 * u.m,
+    "ALMA": 12 * u.m,
     "APEX": 12 * u.m,
     "ATCA": 22 * u.m,
     "CARMA": 10.4 * u.m,
@@ -123,7 +123,7 @@ DIAMETERS = {
     "NRAO45M": 45 * u.m,
     "NRAO90M": 90 * u.m,
     "PARKES": 64 * u.m,
-    "SMA": 6.5 * u.m,
+    "SMA": 6 * u.m,
     "SKA1LOW": 38 * u.m,
     "SKA1MID": 15 * u.m,
     "VLA": 25 * u.m,
