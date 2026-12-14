@@ -52,10 +52,46 @@ def test_from_power_fwhm_round_trips_exactly(power_fwhm_deg):
     assert beam.power_fwhm_deg(1e9) == pytest.approx(power_fwhm_deg, rel=1e-12)
 
 
-def test_from_power_fwhm_rejects_beams_too_wide_for_oskar():
-    """sin(field FWHM) = 2 sqrt(2) sin(power FWHM / 2) must stay <= 1."""
-    with pytest.raises(ValueError, match="too wide"):
-        GaussianStationBeam.from_power_fwhm(45.0, ref_freq_hz=1e9)
+@pytest.mark.parametrize("power_fwhm_deg", [45.0, 340.0, 0.0, -1.0])
+def test_from_power_fwhm_rejects_beams_outside_oskar_domain(power_fwhm_deg):
+    """The field FWHM must stay below 90 deg; 340 deg must not alias to 20 deg."""
+    with pytest.raises(ValueError, match="outside OSKAR"):
+        GaussianStationBeam.from_power_fwhm(power_fwhm_deg, ref_freq_hz=1e9)
+
+
+def test_beam_rejects_channels_where_the_field_fwhm_passes_90_deg():
+    """Below that frequency the beam would narrow as the frequency falls."""
+    beam = GaussianStationBeam(field_fwhm_deg=60.0, ref_freq_hz=1e9)
+
+    assert beam.min_valid_freq_hz() == pytest.approx(1e9 * 60.0 / 90.0)
+    beam.check_frequency(0.7e9)
+    with pytest.raises(ValueError, match="not valid"):
+        beam.check_frequency(0.6e9)
+    with pytest.raises(ValueError, match="not valid"):
+        beam.power_response(1.0, 0.6e9)
+
+
+def test_run_simulation_rejects_a_band_outside_the_beam(tmp_path, monkeypatch):
+    """The lowest channel is checked before OSKAR runs."""
+    from types import SimpleNamespace
+
+    import skasim.pipeline as pipeline
+    from skasim.config import ObsConfig, SimConfig
+
+    monkeypatch.setattr(pipeline, "require_karabo_module", lambda name: None)
+    monkeypatch.setattr(
+        pipeline,
+        "run_beam",
+        lambda telescope, freq: GaussianStationBeam(80.0, freq.to("Hz").value),
+    )
+    config = SimConfig(
+        output_dir=str(tmp_path / "run"),
+        observation=ObsConfig(frequency_mhz=100.0, bandwidth_mhz=40.0, n_channels=4),
+    )
+    ctx = SimpleNamespace(config=config, visibility_path=tmp_path / "vis.MS")
+
+    with pytest.raises(ValueError, match="not valid at 85 MHz"):
+        pipeline.run_simulation(ctx, None, None, None, None)
 
 
 def test_antenna_beam_records_its_rule():
@@ -121,6 +157,7 @@ def test_beam_provenance_record():
     "kwargs",
     [
         {"field_fwhm_deg": 0.0, "ref_freq_hz": 1e9},
+        {"field_fwhm_deg": 90.0, "ref_freq_hz": 1e9},
         {"field_fwhm_deg": 1.0, "ref_freq_hz": -1.0},
     ],
 )

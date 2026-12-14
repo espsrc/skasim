@@ -972,6 +972,12 @@ def run_simulation(
     delta_freq = config.observation.channel_width_mhz * u.MHz
 
     beam = run_beam(config.telescope, freq)
+    # OSKAR scales the beam to every channel; fail before simulating if the
+    # lowest channel falls outside the Gaussian beam's valid range.
+    lowest_channel = (
+        freq - config.observation.bandwidth_mhz * u.MHz / 2.0 + delta_freq / 2.0
+    )
+    beam.check_frequency(lowest_channel.to(u.Hz).value)
     params = {
         "channel_bandwidth_hz": delta_freq.to(u.Hz).value,
         **beam.oskar_params(),

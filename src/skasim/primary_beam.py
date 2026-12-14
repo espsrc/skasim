@@ -41,6 +41,11 @@ _FWHM_TO_SIGMA = 1.0 / (2.0 * math.sqrt(2.0 * math.log(2.0)))
 _SPEED_OF_LIGHT_M_S = 299_792_458.0
 # power-pattern FWHM of a dish, in units of lambda / D
 POWER_FWHM_LAMBDA_OVER_D = 1.25
+# OSKAR's sigma = sin(field FWHM) / (2 sqrt(2 ln 2)) grows with the FWHM only up
+# to 90 deg; past that the beam would narrow as the frequency falls.
+MAX_FIELD_FWHM_DEG = 90.0
+# the power FWHM whose field FWHM is 90 deg: 2 asin(1 / (2 sqrt 2)), ~41.4 deg
+MAX_POWER_FWHM_DEG = 2.0 * math.degrees(math.asin(1.0 / (2.0 * math.sqrt(2.0))))
 
 ArrayLike = Union[float, np.ndarray]
 
@@ -64,16 +69,17 @@ class GaussianStationBeam:
         """Build the beam whose power-pattern FWHM at ``ref_freq_hz`` is given.
 
         Inverts :meth:`power_fwhm_deg` exactly:
-        ``sin(field FWHM) = 2 sqrt(2) sin(power FWHM / 2)``.
+        ``sin(field FWHM) = 2 sqrt(2) sin(power FWHM / 2)``. The power FWHM
+        must lie below :data:`MAX_POWER_FWHM_DEG`, where the field FWHM
+        reaches 90 deg.
         """
-        if not power_fwhm_deg > 0:
-            raise ValueError(f"power_fwhm_deg must be > 0, got {power_fwhm_deg}")
-        sin_field = 2.0 * math.sqrt(2.0) * math.sin(math.radians(power_fwhm_deg) / 2.0)
-        if sin_field >= 1.0:
+        if not 0.0 < power_fwhm_deg < MAX_POWER_FWHM_DEG:
             raise ValueError(
-                f"a {power_fwhm_deg:.4g} deg power FWHM is too wide for OSKAR's "
-                "Gaussian station beam"
+                f"a {power_fwhm_deg:.4g} deg power FWHM is outside OSKAR's "
+                f"Gaussian station beam, which needs 0 < FWHM < "
+                f"{MAX_POWER_FWHM_DEG:.4g} deg"
             )
+        sin_field = 2.0 * math.sqrt(2.0) * math.sin(math.radians(power_fwhm_deg) / 2.0)
         return cls(
             field_fwhm_deg=math.degrees(math.asin(sin_field)),
             ref_freq_hz=ref_freq_hz,
@@ -81,10 +87,33 @@ class GaussianStationBeam:
         )
 
     def __post_init__(self) -> None:
-        if not self.field_fwhm_deg > 0:
-            raise ValueError(f"field_fwhm_deg must be > 0, got {self.field_fwhm_deg}")
+        if not 0.0 < self.field_fwhm_deg < MAX_FIELD_FWHM_DEG:
+            raise ValueError(
+                f"field_fwhm_deg must lie in (0, {MAX_FIELD_FWHM_DEG:g}), got "
+                f"{self.field_fwhm_deg}"
+            )
         if not self.ref_freq_hz > 0:
             raise ValueError(f"ref_freq_hz must be > 0, got {self.ref_freq_hz}")
+
+    def min_valid_freq_hz(self) -> float:
+        """Return the frequency below which the field FWHM exceeds 90 deg."""
+        return self.field_fwhm_deg * self.ref_freq_hz / MAX_FIELD_FWHM_DEG
+
+    def check_frequency(self, freq_hz: float) -> None:
+        """Raise if the beam is not valid at ``freq_hz``.
+
+        The field FWHM scales as ``ref_freq / freq``; once it passes 90 deg the
+        Gaussian beam narrows as the frequency falls, so such channels are
+        rejected rather than attenuated with a reversed frequency dependence.
+        """
+        if not freq_hz > 0:
+            raise ValueError(f"freq_hz must be > 0, got {freq_hz}")
+        if freq_hz <= self.min_valid_freq_hz():
+            raise ValueError(
+                f"the Gaussian station beam is not valid at {freq_hz / 1e6:.6g} "
+                f"MHz: its field FWHM would exceed {MAX_FIELD_FWHM_DEG:g} deg "
+                f"below {self.min_valid_freq_hz() / 1e6:.6g} MHz"
+            )
 
     def oskar_params(self) -> dict:
         """Return the Karabo ``InterferometerSimulation`` beam parameters."""
@@ -95,13 +124,12 @@ class GaussianStationBeam:
         }
 
     def _sigma(self, freq_hz: float) -> float:
+        self.check_frequency(freq_hz)
         field_fwhm_rad = math.radians(self.field_fwhm_deg * self.ref_freq_hz / freq_hz)
         return math.sin(field_fwhm_rad) * _FWHM_TO_SIGMA
 
     def power_response(self, separation_deg: ArrayLike, freq_hz: float) -> np.ndarray:
         """Return the visibility (power) attenuation at ``separation_deg``."""
-        if not freq_hz > 0:
-            raise ValueError(f"freq_hz must be > 0, got {freq_hz}")
         sin_theta = np.sin(np.radians(np.asarray(separation_deg, dtype=float)))
         return np.exp(-(sin_theta**2) / self._sigma(freq_hz) ** 2)
 

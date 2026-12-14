@@ -304,8 +304,11 @@ Primary beam
    telescope's dish diameter, and narrows as :math:`\nu_{\rm ref}/\nu`. OSKAR
    takes the field (voltage) FWHM, so ``skasim`` passes
    :math:`F` with :math:`\sin F = 2\sqrt{2}\,\sin(P/2)`, about
-   :math:`\sqrt{2}` times the power FWHM :math:`P`. The beam does not depend
-   on the imaging field of view. Every station gets the same beam, so arrays
+   :math:`\sqrt{2}` times the power FWHM :math:`P`. :math:`F` must stay
+   below 90° in every channel (:math:`P` below about 41° at the band
+   centre); beyond that the Gaussian beam would narrow as the frequency
+   falls, so such a band is rejected before simulating. The beam does not
+   depend on the imaging field of view. Every station gets the same beam, so arrays
    with mixed dish sizes (e.g. e-MERLIN) are approximated by a single
    diameter. ``skasim`` multiplies every per-channel image-model plane
    by the same power pattern, centred on the phase centre, so catalogue and
