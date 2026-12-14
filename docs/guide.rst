@@ -80,6 +80,9 @@ Top-level run settings:
   override in Jy. When set, the simulation uses a noise ``Range`` with these
   values instead of the telescope model noise. OSKAR's noise seed is derived
   from the run ``seed`` and recorded in the ``oskar_noise`` milestone.
+- ``use_gpus`` (bool, CLI ``--use-gpus``): Run the OSKAR simulation on GPUs.
+  Off by default; GPU execution has not been validated, and the weblog flags
+  runs that use it.
 - ``noise_injection`` (:class:`~skasim.config.NoiseInjectionConfig`,
   experimental): Per-baseline thermal noise from per-antenna SEFDs, added after
   the simulation. See :ref:`sefd-noise-injection`.

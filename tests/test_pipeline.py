@@ -1448,6 +1448,19 @@ def test_run_simulation_seeds_oskar_noise_from_run_seed(tmp_path, monkeypatch):
     assert milestone.details["noise_rms_start_jy"] == 1e-3
 
 
+@pytest.mark.parametrize("use_gpus", [False, True])
+def test_run_simulation_passes_use_gpus(tmp_path, monkeypatch, use_gpus):
+    """The use_gpus option reaches Karabo; GPU runs are flagged as unvalidated."""
+    captured = _capture_simulation_params(monkeypatch)
+    config = SimConfig(output_dir=str(tmp_path / "sim"), use_gpus=use_gpus)
+
+    run_simulation(
+        create_run_context(config), object(), object(), MagicMock(), 0.2 * u.deg
+    )
+
+    assert captured["use_gpus"] is use_gpus
+
+
 def test_run_simulation_without_noise_sets_no_seed(tmp_path, monkeypatch):
     """Noiseless runs leave Karabo's noise settings untouched."""
     captured = _capture_simulation_params(monkeypatch)

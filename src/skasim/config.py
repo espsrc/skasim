@@ -537,6 +537,9 @@ class SimConfig(BaseModel):
     noise_rms_start: Optional[float] = None
     noise_rms_end: Optional[float] = None
 
+    # run OSKAR on GPUs; off by default because GPU execution is unvalidated
+    use_gpus: bool = False
+
     # realistic thermal-noise injection (post-simulation)
     noise_injection: NoiseInjectionConfig = Field(default_factory=NoiseInjectionConfig)
 

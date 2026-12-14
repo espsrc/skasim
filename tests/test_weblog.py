@@ -930,3 +930,17 @@ def test_noise_summary_describes_oskar_noise_source(overrides, expected):
     else:
         assert summary == {"enabled": True, "detail": expected}
     assert "SEFD" not in summary.get("detail", "")
+
+
+@pytest.mark.parametrize("use_gpus", [False, True])
+def test_report_warns_about_unvalidated_gpu_runs(use_gpus):
+    """A GPU run is flagged near the top of the report."""
+    from skasim.weblog import _report_warnings
+
+    manifest = RunManifest(
+        run_id="r",
+        started_at=datetime.now(timezone.utc),
+        config=SimConfig(use_gpus=use_gpus),
+    )
+    gpu_warnings = [w for w in _report_warnings(manifest) if "GPU" in w]
+    assert bool(gpu_warnings) is use_gpus

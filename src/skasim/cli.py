@@ -290,6 +290,12 @@ def main(argv: Optional[List[str]] = None) -> None:
     advanced.add_argument(
         "--rms", action="store_true", default=False, help="Enable noise"
     )
+    advanced.add_argument(
+        "--use-gpus",
+        action="store_true",
+        default=False,
+        help="Run the OSKAR simulation on GPUs (unvalidated)",
+    )
     for removed in ("--rms-value", "--rms-sigma"):
         advanced.add_argument(
             removed,
@@ -573,6 +579,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         "center": args.center,
         "seed": args.seed,
         "rms": args.rms,
+        "use_gpus": args.use_gpus,
         "noise_rms_start": args.noise_rms_start,
         "noise_rms_end": args.noise_rms_end,
         "observation": obs,

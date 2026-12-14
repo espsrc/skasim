@@ -972,8 +972,10 @@ def run_simulation(
     params = {
         "channel_bandwidth_hz": delta_freq.to(u.Hz).value,
         **beam.oskar_params(),
-        "use_gpus": False,
+        "use_gpus": config.use_gpus,
     }
+    if config.use_gpus:
+        logger.warning("use_gpus=true: OSKAR GPU execution is not validated")
     if config.rms or (config.noise_rms_start is not None):
         if config.noise_injection.enabled:
             logger.warning(

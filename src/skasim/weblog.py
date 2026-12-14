@@ -699,6 +699,9 @@ def _report_warnings(manifest: RunManifest) -> list[str]:
             message += f": {error}"
         warnings.append(message)
 
+    if manifest.config.use_gpus:
+        warnings.append("OSKAR ran on GPUs (use_gpus=true); GPU runs are unvalidated")
+
     phase_centre_warning = _phase_centre_warning(manifest)
     if phase_centre_warning:
         warnings.append(phase_centre_warning)

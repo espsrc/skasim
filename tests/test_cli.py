@@ -134,6 +134,17 @@ def test_flux_density_sets_generated_source_flux_jy(monkeypatch):
     assert captured[0].source_flux_jy == [1.0, 5.0, 10.0]
 
 
+@pytest.mark.parametrize("argv, expected", [([], False), (["--use-gpus"], True)])
+def test_use_gpus_flag(monkeypatch, argv, expected):
+    """OSKAR GPU use is off unless --use-gpus is given."""
+    captured = []
+    monkeypatch.setattr(skasim.pipeline, "run", lambda config: captured.append(config))
+
+    cli.main(argv)
+
+    assert captured[0].use_gpus is expected
+
+
 def test_cli_observation_defaults_match_config_defaults(monkeypatch):
     """Without observation flags the CLI uses the ObsConfig defaults.
 
