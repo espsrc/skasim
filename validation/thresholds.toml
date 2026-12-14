@@ -5,7 +5,8 @@
 # only absorb CLEAN and gridding errors.
 
 [run]
-# skasim's recorded primary-beam field FWHM against max(1.25 lambda/D, image FOVs)
+# skasim's recorded primary-beam field FWHM against the field FWHM of a
+# 1.25 lambda/D power beam at the band centre
 beam_fwhm_rel = 0.05
 # sum of the CLEAN model image against the sum of all apparent input fluxes
 total_flux_rel = 0.15
