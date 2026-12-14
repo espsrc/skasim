@@ -9,6 +9,7 @@ import pytest
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
+from astropy.wcs.utils import proj_plane_pixel_scales
 
 from skasim.config import ImgConfig
 from skasim.loaders.wsclean_predict import (
@@ -909,3 +910,129 @@ def test_continuum_i_alpha_regridded_channels_conserve_power_law_flux(
     for plane, freq in zip(planes, freqs):
         expected = stokes.sum() * (freq / ref_hz) ** -0.7
         assert plane.sum() == pytest.approx(expected, rel=1e-3)
+
+
+def _pc_header(n, scale_deg, crval):
+    """A SIN header whose pixel scale is CDELT = 2 * scale with PC = 0.5."""
+    header = _sin_header(n, 2.0 * scale_deg, crval)
+    header["PC1_1"] = 0.5
+    header["PC2_2"] = 0.5
+    return header
+
+
+def test_predict_scale_honours_the_pc_matrix():
+    """-scale is the effective pixel scale, not the raw CDELT."""
+    from skasim.loaders.wsclean_predict import predict_pixel_size_arcsec
+
+    crval = (PHASE_CENTRE.ra.deg, PHASE_CENTRE.dec.deg)
+    plain = _sin_header(64, 1e-3, crval)
+    scaled = _pc_header(64, 1e-3, crval)
+
+    assert predict_pixel_size_arcsec(plain) == pytest.approx(3.6)
+    assert predict_pixel_size_arcsec(scaled) == pytest.approx(3.6)
+
+
+def test_continuum_predict_uses_the_effective_scale_of_a_pc_header(
+    tmp_path, monkeypatch
+):
+    """A model with a PC matrix is predicted at its true pixel scale."""
+    from skasim.loaders.wsclean_predict import (
+        inject_continuum_i_alpha_with_wsclean_predict,
+    )
+
+    captured = {}
+    monkeypatch.setattr(
+        "skasim.loaders.wsclean_predict.run_wsclean_predict",
+        lambda **kwargs: captured.update(kwargs),
+    )
+    header = _pc_header(64, 1e-3, (PHASE_CENTRE.ra.deg, PHASE_CENTRE.dec.deg))
+    entry, _ = _continuum_inputs(tmp_path, header, (64, 64), -0.7, 1.0e9)
+
+    report = inject_continuum_i_alpha_with_wsclean_predict(
+        ctx=_continuum_ctx(tmp_path, 1000.0, 100.0, 2),
+        entry=entry,
+        index=0,
+        visibility_path=tmp_path / "vis.MS",
+        img_config=ImgConfig(pixels=64, imager="wsclean"),
+        phase_center=PHASE_CENTRE,
+    )
+
+    assert report["resampled"] is False
+    assert captured["pixel_size_arcsec"] == pytest.approx(3.6)
+    written = fits.getheader(sorted(tmp_path.rglob("*-model.fits"))[0])
+    scales = np.abs(proj_plane_pixel_scales(WCS(written).celestial)) * 3600.0
+    assert np.allclose(scales, 3.6)
+
+
+def test_channel_model_header_drops_stale_axes():
+    """A 4D input keeps only its celestial WCS plus one FREQ axis."""
+    from skasim.loaders.wsclean_predict import channel_model_header
+
+    wcs = WCS(naxis=4)
+    wcs.wcs.ctype = ["RA---SIN", "DEC--SIN", "FREQ", "STOKES"]
+    wcs.wcs.crval = [PHASE_CENTRE.ra.deg, PHASE_CENTRE.dec.deg, 1.4e9, 1.0]
+    wcs.wcs.crpix = [33.0, 33.0, 1.0, 1.0]
+    wcs.wcs.cdelt = [-2e-3, 2e-3, 1e6, 1.0]
+    wcs.wcs.pc = np.diag([0.5, 0.5, 1.0, 1.0])
+    header = wcs.to_header()
+    header["BUNIT"] = "Jy/pixel"
+
+    hdr = channel_model_header(header, 64, 64, 1.1e9, 2e6)
+
+    assert hdr["NAXIS"] == 3
+    assert "CTYPE4" not in hdr and "CRVAL4" not in hdr and "PC4_4" not in hdr
+    assert hdr["CTYPE3"] == "FREQ"
+    assert hdr["CRVAL3"] == pytest.approx(1.1e9)
+    assert hdr["CDELT3"] == pytest.approx(2e6)
+    assert hdr["BUNIT"] == "Jy/pixel"
+    scales = np.abs(proj_plane_pixel_scales(WCS(hdr).celestial)) * 3600.0
+    assert np.allclose(scales, 3.6)
+
+
+def test_write_per_channel_model_fits_drops_degenerate_stokes_axis(tmp_path):
+    """Spectral-cube channel images carry no stale fourth axis."""
+    header = _build_spectral_header(n_channels=2, pixels=8)
+    header["NAXIS"] = 4
+    header["NAXIS4"] = 1
+    header["CTYPE4"] = "STOKES"
+    header["CRVAL4"] = 1.0
+    header["CRPIX4"] = 1.0
+    header["CDELT4"] = 1.0
+
+    paths = write_per_channel_model_fits(
+        np.zeros((2, 8, 8), dtype=np.float32), header, tmp_path, "cube", freq_axis=3
+    )
+
+    written = fits.getheader(paths[0])
+    assert written["NAXIS"] == 3
+    assert "CTYPE4" not in written
+
+
+def test_single_channel_model_uses_the_name_wsclean_reads(tmp_path, monkeypatch):
+    """With one output channel WSClean reads <prefix>-model.fits."""
+    from skasim.loaders.wsclean_predict import (
+        inject_continuum_i_alpha_with_wsclean_predict,
+        wsclean_model_path,
+    )
+
+    assert wsclean_model_path(tmp_path, "p", 0, 1) == tmp_path / "p-model.fits"
+    assert wsclean_model_path(tmp_path, "p", 3, 4) == tmp_path / "p-0003-model.fits"
+
+    monkeypatch.setattr(
+        "skasim.loaders.wsclean_predict.run_wsclean_predict", lambda **kwargs: None
+    )
+    header = _sin_header(64, 1e-3, (PHASE_CENTRE.ra.deg, PHASE_CENTRE.dec.deg))
+    entry, _ = _continuum_inputs(tmp_path, header, (64, 64), -0.7, 1.0e9)
+
+    inject_continuum_i_alpha_with_wsclean_predict(
+        ctx=_continuum_ctx(tmp_path, 1000.0, 10.0, 1),
+        entry=entry,
+        index=0,
+        visibility_path=tmp_path / "vis.MS",
+        img_config=ImgConfig(pixels=64, imager="wsclean"),
+        phase_center=PHASE_CENTRE,
+    )
+
+    assert [p.name for p in tmp_path.rglob("*-model.fits")] == [
+        "model_entry_01_continuum_predict-model.fits"
+    ]

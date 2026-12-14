@@ -9,6 +9,7 @@ calls ``wsclean -predict``.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import time
@@ -30,6 +31,76 @@ if TYPE_CHECKING:
     from astropy.coordinates import SkyCoord
 
     from ..primary_beam import GaussianStationBeam
+
+
+_AXIS_KEY = re.compile(
+    r"^(NAXIS|CTYPE|CRPIX|CRVAL|CDELT|CUNIT|CROTA|CNAME|CRDER|CSYER)\d+$"
+)
+_MATRIX_KEY = re.compile(r"^(PC|CD|PV|PS)\d+_\d+$")
+
+
+def wsclean_model_path(
+    model_dir: Path, prefix: str, channel: int, n_channels: int
+) -> Path:
+    """Return the model image path ``wsclean -predict`` reads for a channel.
+
+    WSClean reads ``<prefix>-NNNN-model.fits`` per output channel, but plain
+    ``<prefix>-model.fits`` when there is a single output channel.
+    """
+    if n_channels == 1:
+        return model_dir / f"{prefix}-model.fits"
+    return model_dir / f"{prefix}-{channel:04d}-model.fits"
+
+
+def channel_model_header(
+    header: fits.Header,
+    n_x: int,
+    n_y: int,
+    freq_hz: float,
+    chan_width_hz: float,
+) -> fits.Header:
+    """Return a WSClean model header: the celestial WCS plus one FREQ axis.
+
+    Every axis keyword of ``header`` is replaced, so degenerate STOKES or
+    frequency axes of the input do not survive, and the celestial WCS
+    (including any PC/CD matrix) is rebuilt as axes 1 and 2.
+    """
+    celestial = WCS(header).celestial
+    if celestial.naxis != 2:
+        raise ValueError("model image has no celestial WCS; cannot write it")
+    hdr = header.copy()
+    for key in set(hdr.keys()):
+        if key == "WCSAXES" or _AXIS_KEY.match(key) or _MATRIX_KEY.match(key):
+            hdr.remove(key, remove_all=True)
+    hdr["NAXIS"] = 3
+    hdr["NAXIS1"] = int(n_x)
+    hdr["NAXIS2"] = int(n_y)
+    hdr["NAXIS3"] = 1
+    wcs_header = celestial.to_header()
+    wcs_header.remove("WCSAXES", ignore_missing=True)
+    hdr.update(wcs_header)
+    hdr["CTYPE3"] = "FREQ"
+    hdr["CRPIX3"] = 1.0
+    hdr["CRVAL3"] = float(freq_hz)
+    hdr["CDELT3"] = float(chan_width_hz)
+    hdr["CUNIT3"] = "Hz"
+    hdr["BUNIT"] = header.get("BUNIT", "Jy/pixel")
+    return hdr
+
+
+def predict_pixel_size_arcsec(header: fits.Header) -> float:
+    """Return the ``-scale`` for a model image from its effective pixel scale.
+
+    The scale comes from the celestial WCS, so a PC/CD matrix is honoured; it
+    is the geometric mean of the two axes (equal for square pixels).
+    """
+    celestial = WCS(header).celestial
+    if celestial.naxis != 2:
+        raise ValueError("model image has no celestial WCS; cannot set -scale")
+    scale_x, scale_y = _celestial_pixel_scales_deg(celestial)
+    if not (scale_x > 0.0 and scale_y > 0.0):
+        raise ValueError("model image has a zero pixel scale; cannot set -scale")
+    return float(np.sqrt(scale_x * scale_y)) * 3600.0
 
 
 def write_per_channel_model_fits(
@@ -81,40 +152,15 @@ def write_per_channel_model_fits(
 
     out_paths: list[Path] = []
     for i in range(n_freq):
-        hdr = header_template.copy()
-        # strip old NAXIS* keywords and rebuild a 3D single-plane header
-        for key in list(hdr.keys()):
-            if key.startswith("NAXIS") and key != "NAXIS":
-                hdr.remove(key)
-        hdr["NAXIS"] = 3
-        hdr["NAXIS1"] = cube_data.shape[2]
-        hdr["NAXIS2"] = cube_data.shape[1]
-        hdr["NAXIS3"] = 1
-
-        for k in (
-            "CTYPE1",
-            "CRPIX1",
-            "CRVAL1",
-            "CDELT1",
-            "CUNIT1",
-            "CTYPE2",
-            "CRPIX2",
-            "CRVAL2",
-            "CDELT2",
-            "CUNIT2",
-        ):
-            if k in header_template:
-                hdr[k] = header_template[k]
-
-        hdr["CTYPE3"] = "FREQ"
-        hdr["CRPIX3"] = 1.0
-        hdr["CRVAL3"] = crval + (i - (crpix - 1.0)) * cdelt
-        hdr["CDELT3"] = cdelt
-        hdr["CUNIT3"] = "Hz"
-        hdr["BUNIT"] = header_template.get("BUNIT", "Jy/pixel")
-
+        hdr = channel_model_header(
+            header_template,
+            cube_data.shape[2],
+            cube_data.shape[1],
+            crval + (i - (crpix - 1.0)) * cdelt,
+            cdelt,
+        )
         plane = cube_data[i, :, :][np.newaxis, :, :]  # shape (1, dec, ra)
-        path = output_dir / f"{prefix}-{i:04d}-model.fits"
+        path = wsclean_model_path(output_dir, prefix, i, n_freq)
         fits.writeto(path, plane, hdr, overwrite=True)
         out_paths.append(path)
 
@@ -935,8 +981,7 @@ def inject_spectral_cube_with_wsclean_predict(
             f"{label}: WSClean predicts square images only; got {nx}x{ny} pixels "
             "(supply a square cube, or a WCS that needs regridding)."
         )
-    scale_x, _ = _celestial_pixel_scales_deg(WCS(header).celestial)
-    pixel_size_arcsec = scale_x * 3600.0
+    pixel_size_arcsec = predict_pixel_size_arcsec(header)
 
     wsclean_command = resolve_wsclean_predict_command(img_config)
     run_wsclean_predict(
@@ -1007,14 +1052,7 @@ def inject_static_stokes_i_with_wsclean_predict(
         [data], header_template, phase_center, beam, "static_stokes_maps"
     )
 
-    cdelt1 = abs(float(header_template.get("CDELT1", 0.0)))
-    cdelt2 = abs(float(header_template.get("CDELT2", 0.0)))
-    if cdelt1 <= 0.0 or cdelt2 <= 0.0:
-        raise ValueError(
-            "model header missing CDELT1/CDELT2; cannot determine pixel size"
-        )
-    pixel_size_deg = 0.5 * (cdelt1 + cdelt2)
-    pixel_size_arcsec = pixel_size_deg * 3600.0
+    pixel_size_arcsec = predict_pixel_size_arcsec(header_template)
 
     ny, nx = data.shape
     if ny != nx:
@@ -1039,43 +1077,13 @@ def inject_static_stokes_i_with_wsclean_predict(
     model_paths: list[Path] = []
     for i in range(n_channels):
         freq_hz = start_hz + (i + 0.5) * chan_width_hz
-
-        hdr = header_template.copy()
-        for key in list(hdr.keys()):
-            if key.startswith("NAXIS") and key != "NAXIS":
-                hdr.remove(key)
-        hdr["NAXIS"] = 3
-        hdr["NAXIS1"] = nx
-        hdr["NAXIS2"] = ny
-        hdr["NAXIS3"] = 1
-
-        for k in (
-            "CTYPE1",
-            "CRPIX1",
-            "CRVAL1",
-            "CDELT1",
-            "CUNIT1",
-            "CTYPE2",
-            "CRPIX2",
-            "CRVAL2",
-            "CDELT2",
-            "CUNIT2",
-        ):
-            if k in header_template:
-                hdr[k] = header_template[k]
-
-        hdr["CTYPE3"] = "FREQ"
-        hdr["CRPIX3"] = 1.0
-        hdr["CRVAL3"] = freq_hz
-        hdr["CDELT3"] = chan_width_hz
-        hdr["CUNIT3"] = "Hz"
-        hdr["BUNIT"] = header_template.get("BUNIT", "Jy/pixel")
+        hdr = channel_model_header(header_template, nx, ny, freq_hz, chan_width_hz)
 
         plane = data
         if beam is not None and separation is not None:
             plane = data * beam.power_response(separation, freq_hz)
 
-        path = model_dir / f"{prefix}-{i:04d}-model.fits"
+        path = wsclean_model_path(model_dir, prefix, i, n_channels)
         fits.writeto(path, plane[np.newaxis, :, :], hdr, overwrite=True)
         model_paths.append(path)
 
@@ -1207,16 +1215,7 @@ def inject_continuum_i_alpha_with_wsclean_predict(
     )
     centre_plane, channel_planes = planes[0], planes[1:]
 
-    # Derive the pixel geometry from the model header so WSClean predict matches.
-    cdelt1 = abs(float(header_template.get("CDELT1", 0.0)))
-    cdelt2 = abs(float(header_template.get("CDELT2", 0.0)))
-    if cdelt1 <= 0.0 or cdelt2 <= 0.0:
-        raise ValueError(
-            "model header missing CDELT1/CDELT2; cannot determine pixel size"
-        )
-    # Average pixel size in arcseconds (FITS CDELT is in degrees).
-    pixel_size_deg = 0.5 * (cdelt1 + cdelt2)
-    pixel_size_arcsec = pixel_size_deg * 3600.0
+    pixel_size_arcsec = predict_pixel_size_arcsec(header_template)
 
     ny, nx = centre_plane.shape
     if ny != nx:
@@ -1234,39 +1233,10 @@ def inject_continuum_i_alpha_with_wsclean_predict(
         if beam is not None and separation is not None:
             plane = plane * beam.power_response(separation, freq_hz)
 
-        hdr = header_template.copy()
-        # Strip old NAXIS* keywords and rebuild a 3D single-plane header.
-        for key in list(hdr.keys()):
-            if key.startswith("NAXIS") and key != "NAXIS":
-                hdr.remove(key)
-        hdr["NAXIS"] = 3
-        hdr["NAXIS1"] = plane.shape[-1]
-        hdr["NAXIS2"] = plane.shape[-2]
-        hdr["NAXIS3"] = 1
-
-        for k in (
-            "CTYPE1",
-            "CRPIX1",
-            "CRVAL1",
-            "CDELT1",
-            "CUNIT1",
-            "CTYPE2",
-            "CRPIX2",
-            "CRVAL2",
-            "CDELT2",
-            "CUNIT2",
-        ):
-            if k in header_template:
-                hdr[k] = header_template[k]
-
-        hdr["CTYPE3"] = "FREQ"
-        hdr["CRPIX3"] = 1.0
-        hdr["CRVAL3"] = freq_hz
-        hdr["CDELT3"] = chan_width_hz
-        hdr["CUNIT3"] = "Hz"
-        hdr["BUNIT"] = header_template.get("BUNIT", "Jy/pixel")
-
-        path = model_dir / f"{prefix}-{i:04d}-model.fits"
+        hdr = channel_model_header(
+            header_template, plane.shape[-1], plane.shape[-2], freq_hz, chan_width_hz
+        )
+        path = wsclean_model_path(model_dir, prefix, i, n_channels)
         fits.writeto(path, plane[np.newaxis, :, :], hdr, overwrite=True)
         model_paths.append(path)
 
@@ -1322,6 +1292,9 @@ __all__ = [
     "pixel_separation_deg",
     "prepare_predict_grid",
     "run_wsclean_predict",
+    "channel_model_header",
+    "predict_pixel_size_arcsec",
+    "wsclean_model_path",
     "write_per_channel_model_fits",
     "wsclean_predict_placement",
 ]
