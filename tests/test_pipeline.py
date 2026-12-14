@@ -1326,11 +1326,38 @@ def test_run_simulation_does_not_rebuild_observation(tmp_path, monkeypatch):
     from skasim.pipeline import run_beam
 
     beam_params = run_beam(
-        0.2 * u.deg, config.observation.frequency_mhz * u.MHz
+        config.telescope, config.observation.frequency_mhz * u.MHz
     ).oskar_params()
     for key, value in beam_params.items():
         assert FakeInterferometerSimulation.params[key] == value
-    assert FakeInterferometerSimulation.params["gauss_beam_fwhm_deg"] == 0.2
+
+
+def test_run_beam_is_set_by_the_dish_not_the_image_field():
+    """Power FWHM 1.25 lambda/D of the telescope's dish, at the band centre."""
+    from skasim.pipeline import run_beam
+
+    beam = run_beam("MeerKAT", 1284.0 * u.MHz)
+
+    wavelength_m = 299_792_458.0 / 1.284e9
+    expected = np.degrees(1.25 * wavelength_m / 13.5)
+    assert beam.power_fwhm_deg(1.284e9) == pytest.approx(expected, rel=1e-9)
+    assert beam.as_dict()["dish_diameter_m"] == pytest.approx(13.5)
+
+
+def test_run_simulation_beam_ignores_the_simulation_field(tmp_path, monkeypatch):
+    """A wide imaging field no longer widens the primary beam."""
+    from skasim.pipeline import run_beam
+
+    captured = _capture_simulation_params(monkeypatch)
+    config = SimConfig(output_dir=str(tmp_path / "sim"))
+
+    run_simulation(
+        create_run_context(config), object(), object(), MagicMock(), 5.0 * u.deg
+    )
+
+    expected = run_beam(config.telescope, config.observation.frequency_mhz * u.MHz)
+    assert captured["gauss_beam_fwhm_deg"] == pytest.approx(expected.field_fwhm_deg)
+    assert captured["gauss_beam_fwhm_deg"] < 5.0
 
 
 def _capture_simulation_params(monkeypatch) -> dict:
@@ -1772,11 +1799,12 @@ def test_record_sky_layout_records_rule_and_flags_far_footprint(tmp_path):
     from skasim.weblog import _report_warnings
 
     near = _sin_model(tmp_path, "near", (150.0, 2.0))
-    # 0.2 deg north: beyond the half-power radius (0.177 deg), inside the
-    # simulation field radius (0.25 deg)
-    far = _sin_model(tmp_path, "far", (150.0, 2.2))
+    # MeerKAT at 1400 MHz: power FWHM 1.25 lambda/D = 1.136 deg, half-power
+    # radius 0.568 deg. 0.6 deg north is beyond it, inside the 0.75 deg field.
+    far = _sin_model(tmp_path, "far", (150.0, 2.6))
     alpha = _sin_model(tmp_path, "alpha", (150.0, 2.0))
     config = SimConfig(
+        telescope="MeerKAT",
         center="10h00m00s +02d00m00s",
         models=[_continuum(near, alpha), _continuum(far, alpha)],
         output_dir=str(tmp_path / "run"),
@@ -1784,7 +1812,7 @@ def test_record_sky_layout_records_rule_and_flags_far_footprint(tmp_path):
     ctx = create_run_context(config)
     centre = SkyCoord(150.0, 2.0, unit="deg")
 
-    _record_sky_layout(ctx, centre, fov_sim=0.5 * u.deg, freq=1400 * u.MHz)
+    _record_sky_layout(ctx, centre, fov_sim=1.5 * u.deg, freq=1400 * u.MHz)
 
     rule = [m for m in ctx.manifest.milestones if m.name == "phase_centre_resolved"]
     assert rule[0].details["rule"] == "explicit"
@@ -1794,8 +1822,9 @@ def test_record_sky_layout_records_rule_and_flags_far_footprint(tmp_path):
     ][0].details["entries"]
     assert [f["beyond_beam_half_power"] for f in footprints] == [False, True]
     assert [f["beyond_field"] for f in footprints] == [False, False]
+    half_power_deg = np.degrees(1.25 * (299_792_458.0 / 1.4e9) / 13.5) / 2
     assert footprints[1]["beam_half_power_radius_deg"] == pytest.approx(
-        0.5 / np.sqrt(2) / 2, rel=1e-3
+        half_power_deg, rel=1e-6
     )
     warnings = _report_warnings(ctx.manifest)
     assert any("Image model 1" in w and "half-power" in w for w in warnings)

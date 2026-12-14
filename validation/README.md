@@ -61,16 +61,17 @@ nothing binary is stored in git. Every case is noiseless except
 Every case also checks the run itself: skasim exits cleanly, the manifest is
 `completed` with no failed or unfinished stages and the case's key milestones,
 every recorded output exists, the weblog is rendered, the log has no errors,
-and the primary-beam field FWHM matches the contract
-(`max(1.25 λ/D, image fields of view)`).
+and the primary-beam FWHM matches the contract (power FWHM 1.25 λ/D at the
+band centre, independent of the imaging fields of view).
 
 ## How expected values are computed
 
 The checks never call skasim's science code; `checks.py` re-derives what the
 images should contain:
 
-- **Primary beam.** OSKAR's Gaussian station beam: field FWHM from the contract
-  above, scaling as `ν_ref/ν`, power response `exp(-sin²θ/σ²)`. Catalogue,
+- **Primary beam.** OSKAR's Gaussian station beam: field FWHM `F` with
+  `sin F = 2√2 sin(P/2)` for the contract's power FWHM `P`, scaling as
+  `ν_ref/ν`, power response `exp(-sin²θ/σ²)`. Catalogue,
   `continuum_i_alpha`, `static_stokes_maps` and `spectral_cube` inputs are
   attenuated by it; `casa_taylor_terms` (CASA `ft`) is not.
 - **Fluxes.** Power-law spectra times the beam, averaged over the observed

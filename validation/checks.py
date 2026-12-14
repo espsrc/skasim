@@ -108,19 +108,19 @@ def compare_at_least(
 # --------------------------------------------------------------------------- #
 
 
-def expected_field_fwhm_deg(
-    telescope: str, centre_freq_hz: float, image_fovs_deg: Sequence[float]
-) -> float:
+def expected_field_fwhm_deg(telescope: str, centre_freq_hz: float) -> float:
     """Field FWHM skasim's contract gives the run beam.
 
-    The run beam's field (voltage) FWHM is the simulation field of view: the
-    larger of the 1.25 lambda/D diffraction field at the band centre and every
-    imaging block's field of view.
+    The run beam's power-pattern FWHM is 1.25 lambda/D at the band centre,
+    whatever the imaging fields of view. OSKAR takes the field (voltage) FWHM
+    F; its power pattern exp(-sin^2(theta) / sigma^2), with
+    sigma = sin(F) / (2 sqrt(2 ln 2)), halves at sin(theta) = sigma sqrt(ln 2),
+    so sin(F) = 2 sqrt(2) sin(power FWHM / 2).
     """
     diameter = DISH_DIAMETER_M[telescope.upper()]
     wavelength = 299_792_458.0 / centre_freq_hz
-    diffraction_deg = math.degrees(1.25 * wavelength / diameter)
-    return max([diffraction_deg, *image_fovs_deg])
+    power_fwhm_rad = 1.25 * wavelength / diameter
+    return math.degrees(math.asin(2.0 * math.sqrt(2.0) * math.sin(power_fwhm_rad / 2)))
 
 
 def gaussian_power_response(

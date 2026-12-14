@@ -10,7 +10,7 @@ from astropy.coordinates import SkyCoord
 from skasim.primary_beam import (
     GaussianStationBeam,
     angular_separation_deg,
-    simulation_beam,
+    antenna_beam,
 )
 
 
@@ -22,14 +22,47 @@ def _oskar_field_pattern(theta_deg, field_fwhm_deg, ref_hz, freq_hz):
     return math.exp(-l2m2 / (2.0 * std**2))
 
 
-def test_simulation_beam_oskar_params_use_fov_as_field_fwhm():
-    beam = simulation_beam(fov_sim_deg=1.2, ref_freq_hz=1.4e9)
+def test_antenna_beam_power_fwhm_is_1p25_lambda_over_d():
+    """The run beam's power FWHM is 1.25 lambda/D at the reference frequency."""
+    beam = antenna_beam(dish_diameter_m=13.5, ref_freq_hz=1.284e9)
 
-    assert beam.oskar_params() == {
-        "station_type": "Gaussian beam",
-        "gauss_beam_fwhm_deg": 1.2,
-        "gauss_ref_freq_hz": 1.4e9,
-    }
+    wavelength_m = 299_792_458.0 / 1.284e9
+    expected_deg = math.degrees(1.25 * wavelength_m / 13.5)
+    assert beam.power_fwhm_deg(1.284e9) == pytest.approx(expected_deg, rel=1e-9)
+    assert beam.power_response(expected_deg / 2.0, 1.284e9) == pytest.approx(0.5)
+
+
+def test_antenna_beam_gives_oskar_the_field_fwhm():
+    """OSKAR takes the field (voltage) FWHM, about sqrt(2) x the power FWHM."""
+    beam = antenna_beam(dish_diameter_m=15.0, ref_freq_hz=1.4e9)
+    params = beam.oskar_params()
+
+    power = beam.power_fwhm_deg(1.4e9)
+    assert params["station_type"] == "Gaussian beam"
+    assert params["gauss_ref_freq_hz"] == 1.4e9
+    assert params["gauss_beam_fwhm_deg"] == pytest.approx(
+        math.sqrt(2.0) * power, rel=1e-4
+    )
+
+
+@pytest.mark.parametrize("power_fwhm_deg", [0.01, 1.0, 10.0, 30.0])
+def test_from_power_fwhm_round_trips_exactly(power_fwhm_deg):
+    beam = GaussianStationBeam.from_power_fwhm(power_fwhm_deg, ref_freq_hz=1e9)
+
+    assert beam.power_fwhm_deg(1e9) == pytest.approx(power_fwhm_deg, rel=1e-12)
+
+
+def test_from_power_fwhm_rejects_beams_too_wide_for_oskar():
+    """sin(field FWHM) = 2 sqrt(2) sin(power FWHM / 2) must stay <= 1."""
+    with pytest.raises(ValueError, match="too wide"):
+        GaussianStationBeam.from_power_fwhm(45.0, ref_freq_hz=1e9)
+
+
+def test_antenna_beam_records_its_rule():
+    record = antenna_beam(dish_diameter_m=13.5, ref_freq_hz=1e9).as_dict()
+
+    assert record["dish_diameter_m"] == 13.5
+    assert record["power_fwhm_rule"] == "1.25 lambda/D at ref_freq_hz"
 
 
 @pytest.mark.parametrize("freq_hz", [0.9e9, 1.4e9, 2.1e9])

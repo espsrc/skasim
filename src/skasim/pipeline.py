@@ -42,7 +42,7 @@ from .loaders import (
 )
 from .manifest import RunContext, create_run_context
 from .noise import inject_noise, load_sefd_file
-from .primary_beam import GaussianStationBeam, angular_separation_deg, simulation_beam
+from .primary_beam import GaussianStationBeam, angular_separation_deg, antenna_beam
 from .runtime import require_karabo_module
 from .sky import SkyModel, Source
 from .utils import (
@@ -398,7 +398,7 @@ def _record_sky_layout(
     one).
     """
     config = ctx.config
-    beam = run_beam(fov_sim, freq)
+    beam = run_beam(config.telescope, freq)
     # Image-only runs carry an empty sky model, so there is no source table.
     table = catalogue_source_table(sky_model) if sky_model is not None else None
     if table is not None:
@@ -925,13 +925,16 @@ def source_ref_get_best_observation_time(center: SkyCoord, telescope):
 # --------------------------------------------------------------------------- #
 
 
-def run_beam(fov_sim: u.Quantity, freq: u.Quantity) -> GaussianStationBeam:
+def run_beam(telescope: str, freq: u.Quantity) -> GaussianStationBeam:
     """Return the Gaussian beam OSKAR applies to the catalogue for this run.
 
-    The same beam is applied to every image model before WSClean prediction so
-    all sky components share one attenuation (see ``skasim.primary_beam``).
+    Its power FWHM is 1.25 lambda/D at ``freq`` (the band centre) for the
+    telescope's dish diameter, independent of the imaging field of view. The
+    same beam is applied to every image model before WSClean prediction so all
+    sky components share one attenuation (see ``skasim.primary_beam``).
     """
-    return simulation_beam(fov_sim.to(u.deg).value, freq.to(u.Hz).value)
+    diameter_m = get_diameter(telescope.upper()).to(u.m).value
+    return antenna_beam(diameter_m, freq.to(u.Hz).value)
 
 
 # OSKAR's settings tree accepts integer noise seeds in [1, 2**31 - 1] only.
@@ -968,7 +971,7 @@ def run_simulation(
     freq = config.observation.frequency_mhz * u.MHz
     delta_freq = config.observation.channel_width_mhz * u.MHz
 
-    beam = run_beam(fov_sim, freq)
+    beam = run_beam(config.telescope, freq)
     params = {
         "channel_bandwidth_hz": delta_freq.to(u.Hz).value,
         **beam.oskar_params(),
@@ -1193,7 +1196,7 @@ def _run_simulation_phase(
                 )
             else:
                 raise
-        beam = run_beam(fov_sim, config.observation.frequency_mhz * u.MHz)
+        beam = run_beam(config.telescope, config.observation.frequency_mhz * u.MHz)
         ctx.add_milestone(
             "primary_beam_configured", "completed", details=beam.as_dict()
         )

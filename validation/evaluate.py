@@ -587,9 +587,7 @@ def evaluate_run(run_dir: Path, truth: dict, config: dict, thr: dict) -> Evaluat
     obs = config["observation"]
     centre_hz = obs["frequency_mhz"] * 1e6
     milestones = {m["name"]: m for m in manifest["milestones"]}
-    fwhm = ck.expected_field_fwhm_deg(
-        truth["telescope"], centre_hz, truth["image_fovs_deg"]
-    )
+    fwhm = ck.expected_field_fwhm_deg(truth["telescope"], centre_hz)
     recorded = milestones["primary_beam_configured"]["details"]["field_fwhm_deg"]
     results.append(
         ck.compare_relative(

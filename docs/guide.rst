@@ -297,11 +297,16 @@ How the components are added
    ``MODEL_DATA`` holds only the **last** image model's prediction.
 
 Primary beam
-   OSKAR attenuates catalogue sources with a Gaussian station beam whose field
-   FWHM is the simulation field of view at the band centre, scaling as
-   :math:`\nu_{\rm ref}/\nu`. Visibilities see the power pattern (product of
-   two station beams), whose FWHM is about the field FWHM divided by
-   :math:`\sqrt{2}`. ``skasim`` multiplies every per-channel image-model plane
+   OSKAR attenuates catalogue sources with a Gaussian station beam. Its power
+   pattern (what visibilities see, the product of two station beams) has a
+   FWHM of :math:`1.25\,\lambda/D` at the band centre, with :math:`D` the
+   telescope's dish diameter, and narrows as :math:`\nu_{\rm ref}/\nu`. OSKAR
+   takes the field (voltage) FWHM, so ``skasim`` passes
+   :math:`F` with :math:`\sin F = 2\sqrt{2}\,\sin(P/2)`, about
+   :math:`\sqrt{2}` times the power FWHM :math:`P`. The beam does not depend
+   on the imaging field of view. Every station gets the same beam, so arrays
+   with mixed dish sizes (e.g. e-MERLIN) are approximated by a single
+   diameter. ``skasim`` multiplies every per-channel image-model plane
    by the same power pattern, centred on the phase centre, so catalogue and
    image components share one flux scale. Image models are therefore
    expected to be intrinsic (primary-beam corrected) skies. This also applies

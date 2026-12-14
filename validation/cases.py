@@ -92,9 +92,6 @@ def _truth(config: dict, components: list[dict], **flags) -> dict:
             VLA_CENTRE if config["telescope"] == "VLA" else MEERKAT_CENTRE
         ),
         "channel_centres_hz": gen_channels(obs).tolist(),
-        "image_fovs_deg": [
-            b["pixels"] * b["cell_size_arcsec"] / 3600.0 for b in config["imaging"]
-        ],
         "components": components,
         "imaging_tags": [b["tag"] for b in config["imaging"]],
         **flags,

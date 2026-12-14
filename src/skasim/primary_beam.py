@@ -21,17 +21,26 @@ pattern ``E^2 = exp(-sin^2(theta) / sigma^2)``. Its FWHM is close to
 
 Karabo passes ``gauss_beam_fwhm_deg`` through unchanged as the field FWHM
 unless ``enable_power_pattern=True``; skasim does not set that flag.
+
+The run beam (:func:`antenna_beam`) has a power FWHM of ``1.25 lambda / D`` at
+the band centre for the telescope's dish diameter ``D``. skasim converts it to
+the field FWHM OSKAR expects with the exact relation
+``sin(field FWHM) = 2 sqrt(2) sin(power FWHM / 2)``, close to ``sqrt(2)`` times
+the power FWHM. The beam does not depend on the imaging field of view.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Union
+from typing import Optional, Union
 
 import numpy as np
 
 _FWHM_TO_SIGMA = 1.0 / (2.0 * math.sqrt(2.0 * math.log(2.0)))
+_SPEED_OF_LIGHT_M_S = 299_792_458.0
+# power-pattern FWHM of a dish, in units of lambda / D
+POWER_FWHM_LAMBDA_OVER_D = 1.25
 
 ArrayLike = Union[float, np.ndarray]
 
@@ -42,6 +51,34 @@ class GaussianStationBeam:
 
     field_fwhm_deg: float
     ref_freq_hz: float
+    # provenance only: the dish diameter the FWHM was derived from
+    dish_diameter_m: Optional[float] = None
+
+    @classmethod
+    def from_power_fwhm(
+        cls,
+        power_fwhm_deg: float,
+        ref_freq_hz: float,
+        dish_diameter_m: Optional[float] = None,
+    ) -> "GaussianStationBeam":
+        """Build the beam whose power-pattern FWHM at ``ref_freq_hz`` is given.
+
+        Inverts :meth:`power_fwhm_deg` exactly:
+        ``sin(field FWHM) = 2 sqrt(2) sin(power FWHM / 2)``.
+        """
+        if not power_fwhm_deg > 0:
+            raise ValueError(f"power_fwhm_deg must be > 0, got {power_fwhm_deg}")
+        sin_field = 2.0 * math.sqrt(2.0) * math.sin(math.radians(power_fwhm_deg) / 2.0)
+        if sin_field >= 1.0:
+            raise ValueError(
+                f"a {power_fwhm_deg:.4g} deg power FWHM is too wide for OSKAR's "
+                "Gaussian station beam"
+            )
+        return cls(
+            field_fwhm_deg=math.degrees(math.asin(sin_field)),
+            ref_freq_hz=ref_freq_hz,
+            dish_diameter_m=dish_diameter_m,
+        )
 
     def __post_init__(self) -> None:
         if not self.field_fwhm_deg > 0:
@@ -76,18 +113,36 @@ class GaussianStationBeam:
 
     def as_dict(self) -> dict:
         """Return a JSON-serializable provenance record."""
-        return {
+        record = {
             "model": "oskar_gaussian_station_beam",
             "field_fwhm_deg": self.field_fwhm_deg,
             "ref_freq_hz": self.ref_freq_hz,
             "power_fwhm_deg_at_ref": self.power_fwhm_deg(self.ref_freq_hz),
             "centre": "phase_centre",
         }
+        if self.dish_diameter_m is not None:
+            record["dish_diameter_m"] = self.dish_diameter_m
+            record["power_fwhm_rule"] = "1.25 lambda/D at ref_freq_hz"
+        return record
 
 
-def simulation_beam(fov_sim_deg: float, ref_freq_hz: float) -> GaussianStationBeam:
-    """Return the run beam: field FWHM equal to the simulation field of view."""
-    return GaussianStationBeam(field_fwhm_deg=fov_sim_deg, ref_freq_hz=ref_freq_hz)
+def antenna_beam(dish_diameter_m: float, ref_freq_hz: float) -> GaussianStationBeam:
+    """Return the run beam: power FWHM ``1.25 lambda / D`` at ``ref_freq_hz``.
+
+    One Gaussian beam is used for every station, so arrays with mixed dish
+    sizes are approximated by the single diameter ``D``.
+    """
+    if not dish_diameter_m > 0:
+        raise ValueError(f"dish_diameter_m must be > 0, got {dish_diameter_m}")
+    if not ref_freq_hz > 0:
+        raise ValueError(f"ref_freq_hz must be > 0, got {ref_freq_hz}")
+    wavelength_m = _SPEED_OF_LIGHT_M_S / ref_freq_hz
+    power_fwhm_deg = math.degrees(
+        POWER_FWHM_LAMBDA_OVER_D * wavelength_m / dish_diameter_m
+    )
+    return GaussianStationBeam.from_power_fwhm(
+        power_fwhm_deg, ref_freq_hz, dish_diameter_m=dish_diameter_m
+    )
 
 
 def angular_separation_deg(
@@ -127,5 +182,5 @@ __all__ = [
     "GaussianStationBeam",
     "angular_separation_deg",
     "pixel_to_icrs_deg",
-    "simulation_beam",
+    "antenna_beam",
 ]

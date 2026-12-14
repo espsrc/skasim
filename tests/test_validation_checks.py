@@ -97,12 +97,13 @@ def test_gaussian_kernel_major_axis_follows_position_angle():
     assert kernel[10, 14] > kernel[14, 10]
 
 
-def test_expected_field_fwhm_uses_diffraction_or_largest_image():
-    # 1.25 lambda / D for MeerKAT (13.5 m) at 1.3 GHz
-    assert ck.expected_field_fwhm_deg("MeerKAT", 1.3e9, [0.3]) == pytest.approx(
-        1.2234218, rel=1e-6
-    )
-    assert ck.expected_field_fwhm_deg("MeerKAT", 1.3e9, [0.3, 2.0]) == 2.0
+def test_expected_field_fwhm_gives_a_power_fwhm_of_1p25_lambda_over_d():
+    # power FWHM 1.25 lambda / D for MeerKAT (13.5 m) at 1.3 GHz
+    power_deg = 1.2234218
+    field_deg = ck.expected_field_fwhm_deg("MeerKAT", 1.3e9)
+    response = ck.gaussian_power_response(power_deg / 2, 1.3e9, field_deg, 1.3e9)
+    assert response == pytest.approx(0.5, rel=1e-6)
+    assert field_deg == pytest.approx(math.sqrt(2) * power_deg, rel=1e-3)
 
 
 def test_gaussian_power_response_halves_near_field_fwhm_over_root_two():
