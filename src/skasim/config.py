@@ -166,9 +166,10 @@ class SpectralCubeModelEntry(BaseModel):
     """3D spectral-line cube (RA, Dec, FREQ) in Stokes I.
 
     The cube describes the *sky* and may have a much finer spectral grid than
-    the observation. Validation only checks that the observed channel centres
-    lie inside the cube's frequency extent and that the spatial dimensions match
-    the imaging configuration. The optional ``reference_frequency_hz``,
+    the observation. Validation checks the Jy/pixel unit, a minimum spatial
+    size, and that the cube's frequency range lies inside the observation band.
+    The cube is placed on sky from its own WCS, so its spatial grid need not
+    match any imaging block. The optional ``reference_frequency_hz``,
     ``channel_width_hz`` and ``n_channels`` fields are accepted for backward
     compatibility but are ignored; the FITS header is authoritative.
     """
