@@ -912,6 +912,14 @@ def test_continuum_i_alpha_regridded_channels_conserve_power_law_flux(
         assert plane.sum() == pytest.approx(expected, rel=1e-3)
 
 
+def test_continuum_power_law_plane_rejects_infinite_stokes_i():
+    """Infinite Stokes I is rejected, not clipped to the largest float."""
+    from skasim.loaders.wsclean_predict import continuum_power_law_plane
+
+    with pytest.raises(ValueError, match="infinite"):
+        continuum_power_law_plane(np.array([[np.inf]]), np.array([[0.0]]), 1e9, 1e9)
+
+
 def _pc_header(n, scale_deg, crval):
     """A SIN header whose pixel scale is CDELT = 2 * scale with PC = 0.5."""
     header = _sin_header(n, 2.0 * scale_deg, crval)

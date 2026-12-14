@@ -220,8 +220,9 @@ evaluates this power law exactly for every observed channel, pixel by pixel.
 The deprecated ``casa_ft`` backend uses a first-order Taylor expansion about
 the band centre instead, which falls below the power law towards the band
 edges (about 5 % at ±30 % from the centre for :math:`\alpha = -0.7`).
-Pixels with zero Stokes I may carry a NaN spectral index; a non-finite index
-on a pixel with flux is rejected.
+Pixels with zero or NaN Stokes I may carry a NaN spectral index. Infinite
+Stokes I, and a non-finite index on a pixel with flux, are rejected before
+either backend runs.
 
 **2. CASA Taylor Terms** (``casa_taylor_terms``)
 

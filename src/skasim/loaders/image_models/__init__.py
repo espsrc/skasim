@@ -134,13 +134,13 @@ def inject_image_models(
         elif isinstance(entry, ContinuumIAlphaModelEntry):
             img_config = _select_wsclean_img_config(effective_imaging)
             report = validate_continuum_i_alpha(entry)
-            product = prepare_continuum_i_alpha_for_casa(ctx, entry, index)
 
             if entry.injection_backend == "casa_ft":
                 logger.warning(
                     "continuum_i_alpha injection_backend='casa_ft' is deprecated; "
                     "prefer 'wsclean_predict'."
                 )
+                product = prepare_continuum_i_alpha_for_casa(ctx, entry, index)
                 run_casa_ft(
                     visibility_path=visibility_path,
                     model_paths=product.model_paths,
@@ -148,8 +148,19 @@ def inject_image_models(
                     reffreq=product.reffreq,
                     incremental=False,
                 )
-                backend = "casa_ft"
+                _record_injection(
+                    ctx,
+                    index,
+                    entry,
+                    backend="casa_ft",
+                    report=report,
+                    model_paths=[Path(p) for p in product.model_paths],
+                    nterms=product.nterms,
+                    reffreq=product.reffreq,
+                )
             else:
+                # The WSClean path builds its channel images from the input
+                # maps directly; no CASA Taylor-term images are made.
                 from ..wsclean_predict import (
                     inject_continuum_i_alpha_with_wsclean_predict,
                 )
@@ -160,21 +171,19 @@ def inject_image_models(
                     index,
                     visibility_path,
                     img_config,
-                    product,
                     **beam_kwargs,
                 )
-                backend = "wsclean_predict"
-                report = {**report, **report_predict}
-            _record_injection(
-                ctx,
-                index,
-                entry,
-                backend=backend,
-                report=report,
-                model_paths=[Path(p) for p in product.model_paths],
-                nterms=product.nterms,
-                reffreq=product.reffreq,
-            )
+                _record_injection(
+                    ctx,
+                    index,
+                    entry,
+                    backend="wsclean_predict",
+                    report={**report, **report_predict},
+                    model_paths=[
+                        Path(p) for p in report_predict.get("model_paths", [])
+                    ],
+                    reffreq=f"{entry.reference_frequency_hz}Hz",
+                )
         elif isinstance(entry, CasaTaylorTermsModelEntry):
             report = validate_casa_taylor_terms(entry)
             product = prepare_casa_taylor_terms(ctx, entry, index)

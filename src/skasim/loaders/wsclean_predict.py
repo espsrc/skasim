@@ -26,6 +26,7 @@ from loguru import logger
 from ..config import ImgConfig
 from ..primary_beam import angular_separation_deg, pixel_to_icrs_deg
 from ..utils import frequency_unit_to_hz
+from .image_models.fits_io import continuum_emission_mask
 
 if TYPE_CHECKING:
     from astropy.coordinates import SkyCoord
@@ -1131,19 +1132,24 @@ def continuum_power_law_plane(
     """Return ``I_ref * (nu / nu_ref) ** alpha`` for every pixel, in Jy/pixel.
 
     Pixels without flux (zero or NaN Stokes I) are zero whatever their alpha,
-    so masked spectral-index maps are accepted. A non-finite alpha on a pixel
-    with flux has no defined spectrum and is rejected.
+    so masked spectral-index maps are accepted. Infinite Stokes I, a
+    non-finite alpha on a pixel with flux, or a non-finite result are rejected
+    (see :func:`continuum_emission_mask`).
     """
-    stokes_i = np.nan_to_num(np.asarray(stokes_i, dtype=float), nan=0.0)
+    stokes_i = np.asarray(stokes_i, dtype=float)
     alpha = np.asarray(alpha, dtype=float)
-    emission = stokes_i != 0.0
-    if not np.all(np.isfinite(alpha[emission])):
-        raise ValueError(
-            "continuum_i_alpha: the alpha map is not finite on pixels with "
-            "Stokes I flux; the spectrum of those pixels is undefined."
-        )
+    emission = continuum_emission_mask(stokes_i, alpha)
     ratio = frequency_hz / reference_frequency_hz
-    return np.where(emission, stokes_i * ratio ** np.where(emission, alpha, 0.0), 0.0)
+    with np.errstate(over="ignore", invalid="ignore"):
+        plane = np.where(
+            emission, stokes_i * ratio ** np.where(emission, alpha, 0.0), 0.0
+        )
+    if not np.all(np.isfinite(plane)):
+        raise ValueError(
+            f"continuum_i_alpha: the power law overflows at {frequency_hz:.6g} Hz; "
+            "check the alpha map."
+        )
+    return plane
 
 
 def _read_2d_plane(path: Path) -> Tuple[np.ndarray, fits.Header]:
@@ -1176,7 +1182,9 @@ def inject_continuum_i_alpha_with_wsclean_predict(
     where ``nu_ref`` is the entry's ``reference_frequency_hz``. The channel
     planes are computed on the model's own grid and then placed on sky (and
     regridded if needed, conserving flux); the dimensionless alpha map itself is
-    never regridded. ``wsclean -predict`` then fills the MODEL_DATA column.
+    never regridded. Channels are computed and written one at a time, so memory
+    stays at a few model planes whatever the channel count. ``wsclean
+    -predict`` then fills the MODEL_DATA column.
 
     When ``beam`` is given, every channel plane is multiplied by the shared
     Gaussian power beam centred on ``phase_center`` (see
@@ -1204,16 +1212,15 @@ def inject_continuum_i_alpha_with_wsclean_predict(
     start_hz = center_hz - bandwidth_hz / 2.0
     channel_freqs_hz = [start_hz + (i + 0.5) * chan_width_hz for i in range(n_channels)]
 
-    # The band-centre plane goes first so the placement and beam reports keep
-    # describing the band centre; the channel planes follow.
-    planes = [
-        continuum_power_law_plane(stokes_data, alpha_data, reference_hz, freq_hz)
-        for freq_hz in [center_hz, *channel_freqs_hz]
-    ]
-    planes, header_template, separation, placement = _prepare_sky_placement(
-        planes, header, phase_center, beam, "continuum_i_alpha"
+    # The band-centre plane fixes the predict grid and feeds the placement and
+    # beam reports; every channel is then placed on the same grid.
+    centre_plane = continuum_power_law_plane(
+        stokes_data, alpha_data, reference_hz, center_hz
     )
-    centre_plane, channel_planes = planes[0], planes[1:]
+    (centre_plane,), header_template, separation, placement = _prepare_sky_placement(
+        [centre_plane], header, phase_center, beam, "continuum_i_alpha"
+    )
+    resampled = placement is not None and placement["resampled"]
 
     pixel_size_arcsec = predict_pixel_size_arcsec(header_template)
 
@@ -1229,7 +1236,12 @@ def inject_continuum_i_alpha_with_wsclean_predict(
     n_pixels = nx
 
     model_paths: list[Path] = []
-    for i, (freq_hz, plane) in enumerate(zip(channel_freqs_hz, channel_planes)):
+    for i, freq_hz in enumerate(channel_freqs_hz):
+        plane = continuum_power_law_plane(
+            stokes_data, alpha_data, reference_hz, freq_hz
+        )
+        if resampled:
+            (plane,), _, _ = prepare_predict_grid([plane], header, phase_center)
         if beam is not None and separation is not None:
             plane = plane * beam.power_response(separation, freq_hz)
 
@@ -1266,6 +1278,7 @@ def inject_continuum_i_alpha_with_wsclean_predict(
         "n_channels": len(model_paths),
         "prefix": prefix,
         "model_dir": str(model_dir),
+        "model_paths": [str(p) for p in model_paths],
         "pixel_size_arcsec": pixel_size_arcsec,
         "n_pixels": n_pixels,
         "wsclean_command": wsclean_command,

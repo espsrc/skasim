@@ -100,6 +100,36 @@ def test_validate_continuum_i_alpha_accepts_matching_fits(tmp_path):
     assert report["reference_frequency_hz"] == pytest.approx(1.4e9)
 
 
+@pytest.mark.parametrize(
+    ("stokes_value", "alpha_value", "match"),
+    [(np.inf, 0.0, "infinite"), (1.0, np.nan, "alpha map is not finite")],
+)
+def test_validate_continuum_i_alpha_rejects_undefined_spectra(
+    tmp_path, stokes_value, alpha_value, match
+):
+    """Both backends reject maps whose spectrum is undefined before preparing.
+
+    CASA otherwise drops a source with a NaN alpha without a word.
+    """
+    stokes_i, alpha = _write_model_pair(tmp_path)
+    for path, value in ((stokes_i, stokes_value), (alpha, alpha_value)):
+        with fits.open(path, mode="update") as hdul:
+            hdul[0].data[3, 4] = value
+    cfg = SimConfig(
+        models=[
+            {
+                "type": "continuum_i_alpha",
+                "stokes_i": str(stokes_i),
+                "alpha": str(alpha),
+                "reference_frequency_hz": 1.4e9,
+            }
+        ]
+    )
+
+    with pytest.raises(ValueError, match=match):
+        validate_continuum_i_alpha(cfg.models[0])
+
+
 def test_validate_continuum_i_alpha_rejects_shape_mismatch(tmp_path):
     """Stokes I and alpha maps must share a spatial grid."""
     stokes_i, alpha = _write_model_pair(tmp_path, alpha_shape=(8, 8))
@@ -406,21 +436,10 @@ def test_inject_image_models_runs_continuum_entries_with_wsclean_predict(
     ctx = create_run_context(cfg)
     calls = []
 
-    class Product:
-        nterms = 2
-        reffreq = "1400000000.0Hz"
-
-        def __init__(self, index):
-            self.model_paths = [ctx.work_dir / f"model-{index}.fits"]
-            self.intermediates = [stokes_i, alpha]
-
     def fake_prepare(ctx_arg, entry, index):
-        assert ctx_arg is ctx
-        return Product(index)
+        raise AssertionError("the WSClean path must not prepare CASA images")
 
-    def fake_inject(
-        ctx_arg, entry, index, visibility_path, img_config, product, **kwargs
-    ):
+    def fake_inject(ctx_arg, entry, index, visibility_path, img_config, **kwargs):
         calls.append(
             {
                 "backend": "wsclean_predict",
@@ -428,7 +447,10 @@ def test_inject_image_models_runs_continuum_entries_with_wsclean_predict(
                 "visibility_path": str(visibility_path),
             }
         )
-        return {"backend": "wsclean_predict"}
+        return {
+            "backend": "wsclean_predict",
+            "model_paths": [str(ctx.work_dir / f"entry-{index}-0000-model.fits")],
+        }
 
     monkeypatch.setattr(
         "skasim.loaders.image_models.prepare_continuum_i_alpha_for_casa", fake_prepare
@@ -462,6 +484,12 @@ def test_inject_image_models_runs_continuum_entries_with_wsclean_predict(
         m for m in ctx.manifest.milestones if m.name == "image_injection_completed"
     ][-1]
     assert completed.details["model_data_contents"] == "last_entry_only"
+    # The manifest records the images WSClean actually predicted from.
+    sky_models = [o for o in ctx.manifest.outputs if o.kind == "sky_model"]
+    assert [o.metadata["all_model_paths"] for o in sky_models] == [
+        ["entry-0-0000-model.fits"],
+        ["entry-1-0000-model.fits"],
+    ]
 
 
 def test_merge_model_data_into_data(monkeypatch, tmp_path):

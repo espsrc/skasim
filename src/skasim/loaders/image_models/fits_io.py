@@ -311,6 +311,34 @@ def validate_static_stokes_maps(
     }
 
 
+def continuum_emission_mask(stokes_i: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Return the pixels of a continuum I+alpha model that carry flux.
+
+    NaN Stokes I means no emission, so masked maps are accepted. Infinite
+    Stokes I, and a non-finite alpha on a pixel with flux, have no defined
+    spectrum and are rejected for every injection backend.
+    """
+    stokes_i = np.asarray(stokes_i, dtype=float)
+    alpha = np.asarray(alpha, dtype=float)
+    if np.any(np.isinf(stokes_i)):
+        raise ValueError(
+            "continuum_i_alpha: the stokes_i map has infinite pixels; use NaN "
+            "or 0 for pixels without emission."
+        )
+    emission = np.isfinite(stokes_i) & (stokes_i != 0.0)
+    if not np.all(np.isfinite(alpha[emission])):
+        raise ValueError(
+            "continuum_i_alpha: the alpha map is not finite on pixels with "
+            "Stokes I flux; the spectrum of those pixels is undefined."
+        )
+    return emission
+
+
+def _read_squeezed_data(path: Path) -> np.ndarray:
+    with fits.open(path) as hdul:
+        return np.asarray(hdul[0].data, dtype=float).squeeze()
+
+
 def validate_continuum_i_alpha(entry: ContinuumIAlphaModelEntry) -> dict:
     """Validate the continuum image contract and return report metadata."""
     stokes_info = read_fits_image_info(Path(entry.stokes_i).expanduser().resolve())
@@ -334,6 +362,9 @@ def validate_continuum_i_alpha(entry: ContinuumIAlphaModelEntry) -> dict:
         raise ValueError(
             f"{alpha_info.path} must be dimensionless; found BUNIT={alpha_info.unit!r}"
         )
+    continuum_emission_mask(
+        _read_squeezed_data(stokes_info.path), _read_squeezed_data(alpha_info.path)
+    )
     return {
         "stokes_i": str(stokes_info.path),
         "alpha": str(alpha_info.path),
