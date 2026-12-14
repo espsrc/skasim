@@ -446,7 +446,7 @@ def _imager_parameter_rows_for_block(
             ),
             (
                 "Local RMS",
-                "enabled" if img_config.local_rms is not False else "disabled",
+                "enabled" if img_config.local_rms is True else "disabled",
             ),
         ]
         if img_config.multiscale_scales:

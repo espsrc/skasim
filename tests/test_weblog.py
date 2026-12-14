@@ -974,3 +974,19 @@ def test_weblog_renders_sefd_noise_injection(tmp_path):
     assert "meerkat-sefd.json" in html
     assert "0.88" in html
     assert "1.500 mJy" in html and "2.500 mJy" in html
+
+
+@pytest.mark.parametrize("local_rms, expected", [(None, "disabled"), (True, "enabled")])
+def test_weblog_reports_effective_local_rms(local_rms, expected):
+    """The weblog shows -local-rms as WSClean actually ran it (off by default)."""
+    from skasim.weblog import _imager_parameter_rows_for_block
+
+    img = ImgConfig(imager="wsclean", local_rms=local_rms)
+    manifest = RunManifest(
+        run_id="r",
+        started_at=datetime.now(timezone.utc),
+        config=SimConfig(imaging=[img]),
+    )
+
+    rows = dict(_imager_parameter_rows_for_block(img, manifest, 0.2, None))
+    assert rows["Local RMS"] == expected

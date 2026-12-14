@@ -361,11 +361,26 @@ def test_build_wsclean_argv_uses_default_command():
 
     # previous hardcoded defaults still apply when fields are omitted
     assert "-multiscale" in argv
-    assert "-local-rms" in argv
+    assert "-local-rms" not in argv  # documented default: off
     assert "-join-channels" in argv
     assert argv[argv.index("-mgain") + 1] == "0.8"
     assert argv[argv.index("-auto-threshold") + 1] == "0.3"
     assert argv[argv.index("-auto-mask") + 1] == "3.0"
+
+
+def test_build_wsclean_argv_local_rms_is_opt_in():
+    """-local-rms is passed only when local_rms is true."""
+    config = SimConfig(imaging=[ImgConfig(imager="wsclean", local_rms=True)])
+
+    argv = build_wsclean_argv(
+        img_config=config.imaging[0],
+        visibility_path=Path("visibilities.MS"),
+        fov=0.2 * u.deg,
+        output_prefix="run-clean",
+        n_channels=1,
+    )
+
+    assert "-local-rms" in argv
 
 
 def test_build_wsclean_argv_respects_img_config_overrides():

@@ -184,7 +184,9 @@ def build_wsclean_argv(
                 "-multiscale-scales",
                 ",".join(str(s) for s in img_config.multiscale_scales),
             ]
-    if img_config.local_rms is not False:
+    # off unless requested, as documented: on bright extended emission
+    # -local-rms makes auto-masking stop cleaning after the first major cycle
+    if img_config.local_rms is True:
         argv.append("-local-rms")
     if img_config.join_channels is not False:
         argv.append("-join-channels")
