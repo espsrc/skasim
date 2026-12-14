@@ -146,6 +146,29 @@ def run_dirty_imaging(
 # fields, biasing the residual rms low.
 DEFAULT_AUTO_THRESHOLD = 1.0
 DEFAULT_AUTO_MASK = 5.0
+DEFAULT_MGAIN = 0.8
+
+
+def effective_wsclean_cleaning(img_config: ImgConfig) -> dict:
+    """Return the cleaning settings WSClean runs with, defaults filled in.
+
+    ``local_rms`` is off unless requested. The run record stores these values
+    so the manifest never shows ``null`` for a setting that took a default.
+    """
+    return {
+        "mgain": img_config.mgain if img_config.mgain is not None else DEFAULT_MGAIN,
+        "auto_threshold": (
+            img_config.auto_threshold
+            if img_config.auto_threshold is not None
+            else DEFAULT_AUTO_THRESHOLD
+        ),
+        "auto_mask": (
+            img_config.auto_mask
+            if img_config.auto_mask is not None
+            else DEFAULT_AUTO_MASK
+        ),
+        "local_rms": img_config.local_rms is True,
+    }
 
 
 def build_wsclean_argv(
@@ -158,6 +181,7 @@ def build_wsclean_argv(
     """Build a shell-free WSClean argv list from the resolved imaging config."""
     imaging_cellsize = fov / img_config.pixels
     channels_out = effective_wsclean_channels_out(img_config, n_channels)
+    cleaning = effective_wsclean_cleaning(img_config)
 
     argv = shlex.split(img_config.wsclean_command) + [
         "-weight",
@@ -171,19 +195,11 @@ def build_wsclean_argv(
         "-niter",
         str(img_config.clean_iterations),
         "-mgain",
-        str(img_config.mgain if img_config.mgain is not None else 0.8),
+        str(cleaning["mgain"]),
         "-auto-threshold",
-        str(
-            img_config.auto_threshold
-            if img_config.auto_threshold is not None
-            else DEFAULT_AUTO_THRESHOLD
-        ),
+        str(cleaning["auto_threshold"]),
         "-auto-mask",
-        str(
-            img_config.auto_mask
-            if img_config.auto_mask is not None
-            else DEFAULT_AUTO_MASK
-        ),
+        str(cleaning["auto_mask"]),
         "-channels-out",
         str(channels_out),
         "-name",
@@ -199,7 +215,7 @@ def build_wsclean_argv(
             ]
     # off unless requested, as documented: on bright extended emission
     # -local-rms makes auto-masking stop cleaning after the first major cycle
-    if img_config.local_rms is True:
+    if cleaning["local_rms"]:
         argv.append("-local-rms")
     if img_config.join_channels is not False:
         argv.append("-join-channels")
@@ -298,8 +314,12 @@ def run_wsclean_imaging(
     img_config: ImgConfig,  # << NEW
     sub_dir: Path,  # << NEW — work_dir/{tag}
     n_channels: int = 1,
-) -> None:
-    """produce cleaned image via external WSClean binary."""
+) -> dict:
+    """Produce a cleaned image via the external WSClean binary.
+
+    Returns the effective cleaning settings and the WSClean argv, for the run
+    record.
+    """
     wsclean_module = require_karabo_module("karabo.imaging.imager_wsclean")
     file_handler_module = require_karabo_module("karabo.util.file_handler")
     work_dir = sub_dir
@@ -430,6 +450,8 @@ def run_wsclean_imaging(
         from .loaders.image_models import run_moment8_for_spectral_cube
 
         run_moment8_for_spectral_cube(ctx, work_dir, output_prefix, img_config.tag)
+
+    return {**effective_wsclean_cleaning(img_config), "wsclean_argv": argv}
 
 
 def stack_channels(channel_paths: list[Path], output_path: Path) -> None:

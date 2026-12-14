@@ -1280,10 +1280,11 @@ def _run_imaging_pass(
     ctx.add_milestone(f"{milestone_prefix}_started", "started")
     t_b = time.time()
     try:
+        effective = None
         if img_config.imager == "oskar-dirty":
             run_dirty_imaging(ctx, visibility_path, fov_i, center, img_config, sub_dir)
         else:
-            run_wsclean_imaging(
+            effective = run_wsclean_imaging(
                 ctx,
                 visibility_path,
                 fov_i,
@@ -1295,7 +1296,7 @@ def _run_imaging_pass(
             f"{milestone_prefix}_completed",
             "completed",
             elapsed_s=time.time() - t_b,
-            details={"imager": img_config.imager, "tag": tag},
+            details={"imager": img_config.imager, "tag": tag, **(effective or {})},
         )
     except Exception as exc:
         ctx.add_milestone(

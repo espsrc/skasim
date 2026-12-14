@@ -1145,7 +1145,7 @@ def test_run_wsclean_imaging_uses_run_prefix_and_stable_outputs(tmp_path, monkey
     )
     ctx = create_run_context(config)
 
-    run_wsclean_imaging(
+    effective = run_wsclean_imaging(
         ctx,
         ctx.visibility_path,
         0.2 * u.deg,
@@ -1153,6 +1153,14 @@ def test_run_wsclean_imaging_uses_run_prefix_and_stable_outputs(tmp_path, monkey
         sub_dir=ctx.work_dir / config.imaging[0].tag,
     )
 
+    # The run record gets the values WSClean ran with, not the unset nulls.
+    assert effective == {
+        "mgain": 0.8,
+        "auto_threshold": 1.0,
+        "auto_mask": 5.0,
+        "local_rms": False,
+        "wsclean_argv": captured_argv[0],
+    }
     prefix = f"{config.imaging[0].tag}_wsclean"
     output_paths = [output.path for output in ctx.manifest.outputs]
     assert captured_argv[0][captured_argv[0].index("-name") + 1] == prefix

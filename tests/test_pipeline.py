@@ -1062,7 +1062,9 @@ def test_run_uses_resolved_wsclean_imager(tmp_path, monkeypatch):
         monkeypatch.setattr(
             pipeline,
             "run_wsclean_imaging",
-            lambda *args, **kwargs: called.append("wsclean"),
+            lambda *args, **kwargs: (
+                called.append("wsclean") or {"auto_mask": 5.0, "local_rms": False}
+            ),
         )
         monkeypatch.setattr(
             pipeline,
@@ -1098,6 +1100,9 @@ def test_run_uses_resolved_wsclean_imager(tmp_path, monkeypatch):
         if item["name"] == "imaging_default_completed"
     ][0]
     assert imaging_done["details"]["imager"] == "wsclean"
+    # the effective cleaning settings reach the run record
+    assert imaging_done["details"]["auto_mask"] == 5.0
+    assert imaging_done["details"]["local_rms"] is False
 
 
 def test_run_renders_weblog_on_failure(tmp_path, monkeypatch):
@@ -1709,6 +1714,7 @@ def test_weblog_has_tabs_for_multiple_tags(tmp_path, monkeypatch):
                     role="image",
                     metadata={"tag": img_config.tag},
                 )
+                and {}
             ),
         )
 
