@@ -156,6 +156,38 @@ def collect_products(manifest: dict, run_dir: Path) -> dict[str, Products]:
     return products
 
 
+def output_channels(paths: list[Path]) -> Optional[list[tuple[float, float, float]]]:
+    """Return ``(centre_hz, width_hz, weight)`` of each WSClean output channel.
+
+    The weight is WSClean's ``WSCIMGWG`` header keyword, the imaging weight the
+    channel carries in the MFS image. Returns None unless every channel image
+    has a frequency axis and a weight, so the caller falls back to equal
+    weights.
+    """
+    channels = []
+    for path in paths:
+        header = fits.getheader(path)
+        weight = header.get("WSCIMGWG")
+        freq_axis = next(
+            (
+                axis
+                for axis in range(1, header.get("NAXIS", 0) + 1)
+                if str(header.get(f"CTYPE{axis}", "")).upper().startswith("FREQ")
+            ),
+            None,
+        )
+        if weight is None or freq_axis is None:
+            return None
+        channels.append(
+            (
+                float(header[f"CRVAL{freq_axis}"]),
+                float(header[f"CDELT{freq_axis}"]),
+                float(weight),
+            )
+        )
+    return channels or None
+
+
 # --------------------------------------------------------------------------- #
 # expected values
 # --------------------------------------------------------------------------- #
@@ -170,6 +202,8 @@ class Expectation:
         self.centre_freq_hz = centre_freq_hz
         self.field_fwhm_deg = field_fwhm_deg
         self.channels = np.asarray(truth["channel_centres_hz"])
+        # WSClean output channels (centre, width, weight); None = equal weights
+        self.outputs: Optional[list[tuple[float, float, float]]] = None
 
     def beam(self, comp: dict, freq_hz) -> np.ndarray:
         if not comp.get("primary_beam", True):
@@ -195,10 +229,12 @@ class Expectation:
         return self.intrinsic(comp, freq_hz) * self.beam(comp, freq_hz)
 
     def mfs(self, comp: dict) -> float:
-        """Band-averaged apparent flux (equal channel weights)."""
+        """Apparent flux in the MFS image, weighted like WSClean's output channels."""
         if comp["kind"] == "line":
             return float("nan")
-        return float(np.mean(self.apparent(comp, self.channels)))
+        return ck.mfs_flux(
+            self.apparent(comp, self.channels), self.channels, self.outputs
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -567,6 +603,7 @@ def evaluate_run(run_dir: Path, truth: dict, config: dict, thr: dict) -> Evaluat
     exp = Expectation(truth, centre_hz, fwhm)
     products = collect_products(manifest, run_dir)
     clean = products["clean"]
+    exp.outputs = output_channels(clean.channel_images)
     comps = truth["components"]
     gaussians = [c for c in comps if c["kind"] == "gaussian"]
     extended = [c for c in comps if c["kind"] == "extended"]

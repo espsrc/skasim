@@ -74,8 +74,11 @@ images should contain:
   `continuum_i_alpha`, `static_stokes_maps` and `spectral_cube` inputs are
   attenuated by it; `casa_taylor_terms` (CASA `ft`) is not.
 - **Fluxes.** Power-law spectra times the beam, averaged over the observed
-  channels for the MFS image. Gaussian sources are measured with a 2D Gaussian
-  fit; extended ones in an aperture of the source radius plus two beam FWHM.
+  channels for the MFS image the way WSClean combines them: each output
+  channel averages the MS channels in its band, and the output channels are
+  weighted by their imaging weight (`WSCIMGWG` in the channel images). Gaussian
+  sources are measured with a 2D Gaussian fit; extended ones in an aperture of
+  the source radius plus two beam FWHM.
 - **Spectral index.** Least-squares slope of log flux against log frequency of
   the WSClean output channels, after dividing out the beam.
 - **Noise.** Natural-weighting Stokes I rms from the radiometer equation, using

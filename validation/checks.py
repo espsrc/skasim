@@ -142,6 +142,35 @@ def power_law(freq_hz, flux_jy: float, ref_freq_hz: float, alpha: float):
     return flux_jy * (np.asarray(freq_hz, dtype=float) / ref_freq_hz) ** alpha
 
 
+def mfs_flux(
+    fluxes: Sequence[float],
+    ms_freqs_hz: Sequence[float],
+    outputs: Optional[Sequence[tuple[float, float, float]]],
+) -> float:
+    """Flux a WSClean MFS image should show, from per-MS-channel fluxes.
+
+    WSClean images each output channel from the MS channels inside its band and
+    combines the output channels into the MFS image weighted by their imaging
+    weight (``WSCIMGWG``). ``outputs`` lists ``(centre_hz, width_hz, weight)``
+    per output channel; without it every MS channel counts equally.
+    """
+    fluxes = np.asarray(fluxes, dtype=float)
+    if not outputs:
+        return float(np.mean(fluxes))
+    freqs = np.asarray(ms_freqs_hz, dtype=float)
+    total = weight_sum = 0.0
+    for centre, width, weight in outputs:
+        lo, hi = centre - abs(width) / 2.0, centre + abs(width) / 2.0
+        inside = (freqs >= lo) & (freqs < hi)
+        if not inside.any():
+            raise ValueError(
+                f"no MS channel inside the output channel {centre / 1e6:.6g} MHz"
+            )
+        total += weight * float(np.mean(fluxes[inside]))
+        weight_sum += weight
+    return total / weight_sum
+
+
 def channel_centres_hz(centre_mhz: float, bandwidth_mhz: float, n: int) -> np.ndarray:
     """Centres of ``n`` equal channels spanning the band."""
     width = bandwidth_mhz / n

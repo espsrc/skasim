@@ -147,3 +147,73 @@ def test_comparisons_fail_on_nan():
     assert ck.compare_absolute("x", float("nan"), 1.0, 0.1).status == ck.FAIL
     assert ck.compare_at_most("x", float("nan"), 1.0).status == ck.FAIL
     assert ck.compare_at_least("x", float("nan"), 1.0).status == ck.FAIL
+
+
+def test_mfs_flux_weights_output_channels_like_wsclean():
+    """The MFS expectation averages each output channel, then weights them."""
+    ms_freqs = np.array([934e6, 1034e6, 1134e6, 1234e6])
+    fluxes = np.array([4.0, 2.0, 3.0, 1.0])
+    # two output channels of two MS channels each, weighted 1:3
+    outputs = [(984e6, 200e6, 1.0), (1184e6, 200e6, 3.0)]
+
+    mfs = ck.mfs_flux(fluxes, ms_freqs, outputs)
+
+    assert mfs == pytest.approx((1.0 * 3.0 + 3.0 * 2.0) / 4.0)
+
+
+def test_mfs_flux_without_output_channels_is_the_channel_mean():
+    """Without WSClean channel weights the MS channels count equally."""
+    fluxes = np.array([4.0, 2.0, 3.0, 1.0])
+    assert ck.mfs_flux(fluxes, np.arange(4) * 1e8 + 1e9, None) == pytest.approx(2.5)
+
+
+def test_mfs_flux_of_a_falling_spectrum_drops_with_high_frequency_weight():
+    """Weighting towards high frequencies lowers the MFS flux of alpha < 0."""
+    ms_freqs = ck.channel_centres_hz(1284.0, 800.0, 8)
+    fluxes = ck.power_law(ms_freqs, 1.0, 1.4e9, -0.8)
+    centres = [984e6, 1184e6, 1384e6, 1584e6]
+    weights = [84199.7, 98339.7, 111751.3, 125664.5]  # WSCIMGWG, continuum_alpha
+    outputs = [(c, 200e6, w) for c, w in zip(centres, weights)]
+
+    weighted = ck.mfs_flux(fluxes, ms_freqs, outputs)
+
+    assert weighted < float(np.mean(fluxes))
+    assert weighted / float(np.mean(fluxes)) == pytest.approx(0.979, abs=2e-3)
+
+
+def _channel_image(path, centre_hz, width_hz, weight):
+    from astropy.io import fits
+
+    header = fits.Header()
+    header["CTYPE1"], header["CTYPE2"] = "RA---SIN", "DEC--SIN"
+    header["CDELT1"], header["CDELT2"] = -1e-3, 1e-3
+    header["CTYPE3"], header["CRVAL3"], header["CDELT3"] = "FREQ", centre_hz, width_hz
+    header["CRPIX3"] = 1.0
+    if weight is not None:
+        header["WSCIMGWG"] = weight
+    fits.writeto(path, np.zeros((1, 1, 4, 4)), header)
+    return path
+
+
+def test_output_channels_are_read_from_wsclean_headers(tmp_path):
+    from validation.evaluate import output_channels
+
+    paths = [
+        _channel_image(tmp_path / f"c-000{i}-image.fits", c, 200e6, w)
+        for i, (c, w) in enumerate([(984e6, 1.0), (1184e6, 3.0)])
+    ]
+
+    assert output_channels(paths) == [(984e6, 200e6, 1.0), (1184e6, 200e6, 3.0)]
+
+
+def test_output_channels_need_every_weight(tmp_path):
+    """Without WSCIMGWG on every channel image, fall back to equal weights."""
+    from validation.evaluate import output_channels
+
+    paths = [
+        _channel_image(tmp_path / "c-0000-image.fits", 984e6, 200e6, 1.0),
+        _channel_image(tmp_path / "c-0001-image.fits", 1184e6, 200e6, None),
+    ]
+
+    assert output_channels(paths) is None
+    assert output_channels([]) is None
