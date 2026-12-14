@@ -19,6 +19,8 @@ from jinja2 import Environment, PackageLoader
 
 from .config import resolve_spectral_mode
 from .imaging import (
+    DEFAULT_AUTO_MASK,
+    DEFAULT_AUTO_THRESHOLD,
     effective_wsclean_channels_out,
     resolve_wsclean_img_config,
     wsclean_product_name,
@@ -432,12 +434,16 @@ def _imager_parameter_rows_for_block(
                 str(
                     img_config.auto_threshold
                     if img_config.auto_threshold is not None
-                    else 0.3
+                    else DEFAULT_AUTO_THRESHOLD
                 ),
             ),
             (
                 "Auto mask",
-                str(img_config.auto_mask if img_config.auto_mask is not None else 3.0),
+                str(
+                    img_config.auto_mask
+                    if img_config.auto_mask is not None
+                    else DEFAULT_AUTO_MASK
+                ),
             ),
             ("Channels out", str(effective_channels_out)),
             (

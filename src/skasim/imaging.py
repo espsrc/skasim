@@ -141,6 +141,13 @@ def run_dirty_imaging(
 # --------------------------------------------------------------------------- #
 
 
+# skasim's auto-masking defaults: mask at 5 sigma, then clean inside the mask
+# down to 1 sigma. Lower values mask and clean thermal-noise peaks in noisy
+# fields, biasing the residual rms low.
+DEFAULT_AUTO_THRESHOLD = 1.0
+DEFAULT_AUTO_MASK = 5.0
+
+
 def build_wsclean_argv(
     img_config: ImgConfig,
     visibility_path: Path,
@@ -167,10 +174,16 @@ def build_wsclean_argv(
         str(img_config.mgain if img_config.mgain is not None else 0.8),
         "-auto-threshold",
         str(
-            img_config.auto_threshold if img_config.auto_threshold is not None else 0.3
+            img_config.auto_threshold
+            if img_config.auto_threshold is not None
+            else DEFAULT_AUTO_THRESHOLD
         ),
         "-auto-mask",
-        str(img_config.auto_mask if img_config.auto_mask is not None else 3.0),
+        str(
+            img_config.auto_mask
+            if img_config.auto_mask is not None
+            else DEFAULT_AUTO_MASK
+        ),
         "-channels-out",
         str(channels_out),
         "-name",

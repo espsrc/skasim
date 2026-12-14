@@ -364,8 +364,8 @@ def test_build_wsclean_argv_uses_default_command():
     assert "-local-rms" not in argv  # documented default: off
     assert "-join-channels" in argv
     assert argv[argv.index("-mgain") + 1] == "0.8"
-    assert argv[argv.index("-auto-threshold") + 1] == "0.3"
-    assert argv[argv.index("-auto-mask") + 1] == "3.0"
+    assert argv[argv.index("-auto-threshold") + 1] == "1.0"
+    assert argv[argv.index("-auto-mask") + 1] == "5.0"
 
 
 def test_build_wsclean_argv_local_rms_is_opt_in():
@@ -393,8 +393,8 @@ def test_build_wsclean_argv_respects_img_config_overrides():
                 clean_iterations=10000,
                 mgain=0.95,
                 multiscale=False,
-                auto_threshold=1.0,
-                auto_mask=5.0,
+                auto_threshold=0.5,
+                auto_mask=4.0,
                 local_rms=False,
                 join_channels=False,
                 channels_out=1,
@@ -414,8 +414,8 @@ def test_build_wsclean_argv_respects_img_config_overrides():
 
     assert argv[argv.index("-niter") + 1] == "10000"
     assert argv[argv.index("-mgain") + 1] == "0.95"
-    assert argv[argv.index("-auto-threshold") + 1] == "1.0"
-    assert argv[argv.index("-auto-mask") + 1] == "5.0"
+    assert argv[argv.index("-auto-threshold") + 1] == "0.5"
+    assert argv[argv.index("-auto-mask") + 1] == "4.0"
     assert argv[argv.index("-channels-out") + 1] == "1"
     assert "-multiscale" not in argv
     assert "-local-rms" not in argv

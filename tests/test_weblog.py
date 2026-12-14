@@ -990,3 +990,19 @@ def test_weblog_reports_effective_local_rms(local_rms, expected):
 
     rows = dict(_imager_parameter_rows_for_block(img, manifest, 0.2, None))
     assert rows["Local RMS"] == expected
+
+
+def test_weblog_reports_default_auto_mask_and_threshold():
+    """The weblog shows the auto-masking defaults WSClean actually ran with."""
+    from skasim.weblog import _imager_parameter_rows_for_block
+
+    img = ImgConfig(imager="wsclean")
+    manifest = RunManifest(
+        run_id="r",
+        started_at=datetime.now(timezone.utc),
+        config=SimConfig(imaging=[img]),
+    )
+
+    rows = dict(_imager_parameter_rows_for_block(img, manifest, 0.2, None))
+    assert rows["Auto threshold"] == "1.0"
+    assert rows["Auto mask"] == "5.0"

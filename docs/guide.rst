@@ -147,8 +147,8 @@ WSClean-only flags (ignored for ``oskar-dirty``):
 - ``multiscale`` (Optional[bool]): Enable multiscale CLEAN. ``None`` and ``True``
   both enable it; ``False`` disables it.
 - ``multiscale_scales`` (Optional[List[int]]): Pixel scales for multiscale CLEAN.
-- ``auto_threshold`` (Optional[float]): Auto threshold sigma. Default 0.3.
-- ``auto_mask`` (Optional[float]): Auto mask sigma. Default 3.0.
+- ``auto_threshold`` (Optional[float]): Auto threshold sigma. Default 1.0.
+- ``auto_mask`` (Optional[float]): Auto mask sigma. Default 5.0.
 - ``local_rms`` (Optional[bool]): Enable ``-local-rms``. Default off.
 - ``join_channels`` (Optional[bool]): Enable ``-join-channels``. Default on.
 - ``channels_out`` (Optional[int]): Number of WSClean output channels. Defaults
