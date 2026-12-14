@@ -414,8 +414,8 @@ SEFD-Based Noise Injection
 Instead of OSKAR's station-noise model (``rms`` / ``noise_rms_start``), the
 pipeline can simulate noiselessly and then add thermal noise to the ``DATA``
 column of the measurement set. The noise level of each baseline follows from
-the SEFDs of its two antennas through the radiometer equation (Radcliffe et
-al. 2024, MNRAS 527, 942):
+the SEFDs of its two antennas through the radiometer equation (Thompson,
+Moran & Swenson 2017, Chap. 6; Wrobel & Walker 1999):
 
 .. math::
 

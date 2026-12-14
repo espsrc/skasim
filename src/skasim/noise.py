@@ -3,7 +3,8 @@
 The user supplies the SEFD table, and the implementation will be contributed
 to Karabo.
 
-Implements the radiometer equation from Radcliffe et al. (2024), MNRAS 527, 942:
+Implements the radiometer equation (Thompson, Moran & Swenson 2017, Chap. 6;
+Wrobel & Walker 1999):
     sigma_pq = (1/eta_c) * sqrt(SEFD_p * SEFD_q / (2 * t_int * delta_nu))
 
 sigma_pq is the noise in the real *or* imaginary part of one visibility

@@ -264,7 +264,7 @@ class NoiseInjectionConfig(BaseModel):
 
     When enabled, OSKAR simulates without noise and this module injects
     per-baseline Gaussian noise computed from per-antenna SEFDs using the
-    radiometer equation (Radcliffe et al. 2024, eq. 1). The user supplies the
+    radiometer equation (Thompson, Moran & Swenson 2017). The user supplies the
     SEFD table. The feature will be contributed to Karabo.
     """
 
