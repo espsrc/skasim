@@ -944,3 +944,33 @@ def test_report_warns_about_unvalidated_gpu_runs(use_gpus):
     )
     gpu_warnings = [w for w in _report_warnings(manifest) if "GPU" in w]
     assert bool(gpu_warnings) is use_gpus
+
+
+def test_weblog_renders_sefd_noise_injection(tmp_path):
+    """SEFD noise injection is shown with its table, eta_c and noise range."""
+    sefd = tmp_path / "meerkat-sefd.json"
+    sefd.write_text("{}")
+    manifest = RunManifest(
+        run_id="noise",
+        started_at=datetime(2026, 5, 22, 17, 30, 0, tzinfo=timezone.utc),
+        config=SimConfig(noise_injection={"enabled": True, "sefd_file": str(sefd)}),
+        seed=11,
+    )
+    manifest.add_milestone(
+        "noise_injection_completed",
+        "completed",
+        details={
+            "summary": {
+                "min_sigma_jy": 1.5e-3,
+                "max_sigma_jy": 2.5e-3,
+                "mean_sigma_jy": 2.0e-3,
+            }
+        },
+    )
+
+    html = render_weblog(manifest, tmp_path)
+
+    assert "SEFD noise injection" in html
+    assert "meerkat-sefd.json" in html
+    assert "0.88" in html
+    assert "1.500 mJy" in html and "2.500 mJy" in html

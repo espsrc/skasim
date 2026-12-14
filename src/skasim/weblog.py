@@ -290,13 +290,23 @@ def _observation_summary(manifest: RunManifest) -> dict:
     noise_summary = None
     if noise_enabled:
         ms_details = _find_milestone_details(manifest, "noise_injection_completed")
+        sigma = ms_details.get("summary") or {}
+        sefd_file = getattr(noise_cfg, "sefd_file", None)
         noise_summary = {
             "enabled": True,
             "eta_c": getattr(noise_cfg, "eta_c", 0.88),
-            "sefd_file": getattr(noise_cfg, "sefd_file", None),
-            "min_sigma_jy": (ms_details.get("summary") or {}).get("min_sigma_jy"),
-            "max_sigma_jy": (ms_details.get("summary") or {}).get("max_sigma_jy"),
-            "mean_sigma_jy": (ms_details.get("summary") or {}).get("mean_sigma_jy"),
+            "sefd_file": sefd_file,
+            "sefd_name": Path(sefd_file).name if sefd_file else None,
+            "min_sigma_jy": sigma.get("min_sigma_jy"),
+            "max_sigma_jy": sigma.get("max_sigma_jy"),
+            "mean_sigma_jy": sigma.get("mean_sigma_jy"),
+            "sigma_range": (
+                f"{_format_jy_amount(sigma['min_sigma_jy'])} – "
+                f"{_format_jy_amount(sigma['max_sigma_jy'])}"
+                if sigma.get("min_sigma_jy") is not None
+                and sigma.get("max_sigma_jy") is not None
+                else None
+            ),
         }
 
     return {

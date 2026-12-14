@@ -260,6 +260,10 @@
         {% if noise_summary.enabled %}
         <tr><th>Noise</th><td>Enabled — {{ noise_summary.detail }}</td></tr>
         {% endif %}
+        {% set sefd_noise = observation_summary.noise_summary %}
+        {% if sefd_noise and sefd_noise.enabled %}
+        <tr><th>Noise</th><td>SEFD noise injection — {{ sefd_noise.sefd_name }}, &eta;<sub>c</sub> = {{ sefd_noise.eta_c }}{% if sefd_noise.sigma_range %}; per-visibility &sigma; {{ sefd_noise.sigma_range }}{% endif %}</td></tr>
+        {% endif %}
       </table>
       {% if telescope_plot %}
       <div class="plot-container">
