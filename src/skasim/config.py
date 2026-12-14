@@ -17,6 +17,8 @@ from .image_geometry import (
 from .utils import parse_center_string
 
 _REMOVED_PHASE_CENTRE_FIELDS = ("phase_center_ra_deg", "phase_center_dec_deg")
+# accepted but never used; older configs carry these defaults
+_REMOVED_RMS_FIELDS = {"rms_value": 0.0, "rms_sigma": 3.0}
 
 # spectral-grid defaults (used when all three are omitted)
 _DEFAULT_BW_MHZ = 100.0
@@ -520,8 +522,6 @@ class SimConfig(BaseModel):
 
     # noise / rms
     rms: bool = False
-    rms_value: float = 0.0
-    rms_sigma: float = 3.0
     noise_rms_start: Optional[float] = None
     noise_rms_end: Optional[float] = None
 
@@ -543,6 +543,22 @@ class SimConfig(BaseModel):
     # optional run metadata (config-file only; not a CLI argument)
     title: Optional[str] = None
     description: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_unused_rms_fields(cls, data):
+        # rms_value and rms_sigma never reached OSKAR. Configs that carry the
+        # old defaults (or null) still load; any other value is an error.
+        if isinstance(data, dict):
+            for key, default in _REMOVED_RMS_FIELDS.items():
+                if key in data and data[key] not in (None, default):
+                    raise ValueError(
+                        f"{key} is no longer supported (it was never used); set "
+                        "the OSKAR station RMS with noise_rms_start/noise_rms_end, "
+                        "or use noise_injection for SEFD-based noise"
+                    )
+            data = {k: v for k, v in data.items() if k not in _REMOVED_RMS_FIELDS}
+        return data
 
     @model_validator(mode="before")
     @classmethod

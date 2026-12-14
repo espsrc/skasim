@@ -74,7 +74,8 @@ Top-level run settings:
   RMS is read from ``rms.txt`` files in the OSKAR telescope model. Karabo's
   bundled models ship none, so the run is rejected rather than silently
   noiseless; set ``noise_rms_start`` or use ``noise_injection`` instead.
-- ``rms_value`` / ``rms_sigma``: Unused legacy fields.
+- ``rms_value`` / ``rms_sigma``: Removed; they were never used. Older configs
+  with the old defaults still load, any other value is rejected.
 - ``noise_rms_start`` / ``noise_rms_end`` (Optional[float]): OSKAR station-noise
   override in Jy. When set, the simulation uses a noise ``Range`` with these
   values instead of the telescope model noise. OSKAR's noise seed is derived

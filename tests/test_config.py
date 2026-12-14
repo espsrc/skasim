@@ -255,8 +255,6 @@ def test_sim_config_defaults():
     assert cfg.stokes_v_jy is None
     assert cfg.center is None
     assert cfg.rms is False
-    assert cfg.rms_value == 0.0
-    assert cfg.rms_sigma == 3.0
     assert cfg.output_dir is None
     assert cfg.overwrite is False
     # nested configurations (post refactor)
@@ -810,6 +808,25 @@ def test_noise_injection_reports_missing_sefd_file(tmp_path):
     missing = tmp_path / "missing_sefd.json"
     with pytest.raises(ValidationError, match="SEFD file does not exist"):
         SimConfig(noise_injection={"enabled": True, "sefd_file": str(missing)})
+
+
+@pytest.mark.parametrize("field, value", [("rms_value", 1e-3), ("rms_sigma", 5.0)])
+def test_sim_config_rejects_unused_rms_fields(field, value):
+    """rms_value and rms_sigma were never used; a real value fails clearly."""
+    with pytest.raises(
+        ValidationError, match=f"{field} is no longer supported.*noise_rms_start"
+    ):
+        SimConfig(**{field: value})
+
+
+@pytest.mark.parametrize(
+    "legacy", [{"rms_value": 0.0, "rms_sigma": 3.0}, {"rms_value": None}]
+)
+def test_sim_config_ignores_default_rms_fields(legacy):
+    """Older configs carrying the default rms_value/rms_sigma still load."""
+    cfg = SimConfig.model_validate(legacy)
+    assert "rms_value" not in cfg.model_dump()
+    assert "rms_sigma" not in cfg.model_dump()
 
 
 @pytest.mark.parametrize("field", ["phase_center_ra_deg", "phase_center_dec_deg"])

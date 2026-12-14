@@ -275,6 +275,15 @@ def test_stokes_i_has_migration_message(capsys):
     assert "--flux-density" in captured.err
 
 
+@pytest.mark.parametrize("flag", ["--rms-value", "--rms-sigma"])
+def test_unused_rms_flags_have_migration_message(capsys, flag):
+    """--rms-value/--rms-sigma were never used and now point to the noise options."""
+    with pytest.raises(SystemExit):
+        cli.main([flag, "1.0"])
+
+    assert "--noise-rms-start" in capsys.readouterr().err
+
+
 def test_legacy_i_flag_has_migration_message(capsys):
     """--I fails with a migration message for the clearer source intensity flags."""
     with pytest.raises(SystemExit):

@@ -290,12 +290,15 @@ def main(argv: Optional[List[str]] = None) -> None:
     advanced.add_argument(
         "--rms", action="store_true", default=False, help="Enable noise"
     )
-    advanced.add_argument(
-        "--rms-value", type=float, default=0.0, help="RMS noise level in Jy"
-    )
-    advanced.add_argument(
-        "--rms-sigma", type=float, default=3.0, help="RMS sigma multiplier"
-    )
+    for removed in ("--rms-value", "--rms-sigma"):
+        advanced.add_argument(
+            removed,
+            action=_deprecated_action(
+                f"{removed} was removed (it was never used); use --noise-rms-start "
+                "and --noise-rms-end for the OSKAR station RMS in Jy."
+            ),
+            help=argparse.SUPPRESS,
+        )
     advanced.add_argument(
         "--noise-rms-start",
         type=float,
@@ -570,8 +573,6 @@ def main(argv: Optional[List[str]] = None) -> None:
         "center": args.center,
         "seed": args.seed,
         "rms": args.rms,
-        "rms_value": args.rms_value,
-        "rms_sigma": args.rms_sigma,
         "noise_rms_start": args.noise_rms_start,
         "noise_rms_end": args.noise_rms_end,
         "observation": obs,
