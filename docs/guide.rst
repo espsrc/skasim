@@ -214,7 +214,14 @@ Injects a spatially extended source with a varying spectral index.
 - ``alpha``: FITS spectral-index map on the same grid.
 - ``reference_frequency_hz``: Frequency at which ``stokes_i`` is defined.
 
-Semantics: :math:`I(\nu) = I_0 \cdot (\nu/\nu_0)^\alpha`.
+Semantics: :math:`I(\nu) = I_0 \cdot (\nu/\nu_0)^\alpha`, with
+:math:`\nu_0` = ``reference_frequency_hz``. The ``wsclean_predict`` backend
+evaluates this power law exactly for every observed channel, pixel by pixel.
+The deprecated ``casa_ft`` backend uses a first-order Taylor expansion about
+the band centre instead, which falls below the power law towards the band
+edges (about 5 % at ±30 % from the centre for :math:`\alpha = -0.7`).
+Pixels with zero Stokes I may carry a NaN spectral index; a non-finite index
+on a pixel with flux is rejected.
 
 **2. CASA Taylor Terms** (``casa_taylor_terms``)
 

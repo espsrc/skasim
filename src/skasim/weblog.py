@@ -1277,6 +1277,12 @@ def _sky_model_summary(manifest: RunManifest) -> list[dict]:
                     "label": "Continuum I+α",
                     "color": "continuum",
                     "source": model.stokes_i,
+                    "ref_freq_hz": model.reference_frequency_hz,
+                    "spectrum": (
+                        "linear Taylor spectrum (casa_ft)"
+                        if model.injection_backend == "casa_ft"
+                        else "power-law spectrum"
+                    ),
                 }
             )
         elif mtype == "casa_taylor_terms":

@@ -298,6 +298,7 @@
             {%- if entry.n_sources %} · {{ entry.n_sources }} sources{% endif %}
             {%- if entry.nterms %} · nterms={{ entry.nterms }}{% endif %}
             {%- if entry.ref_freq_hz %} · ref={{ (entry.ref_freq_hz / 1e6) | round(1) }} MHz{% endif %}
+            {%- if entry.spectrum %} · {{ entry.spectrum }}{% endif %}
             {%- if entry.stokes %} · {{ entry.stokes | join(', ') }}{% endif %}
             {%- if entry.n_channels %} · {{ entry.n_channels }} channels{% endif %}
             {%- if entry.central_frequency_mhz %} · {{ entry.central_frequency_mhz | round(4) }} MHz{% endif %}

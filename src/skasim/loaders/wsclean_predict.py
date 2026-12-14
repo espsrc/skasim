@@ -1114,78 +1114,98 @@ def inject_static_stokes_i_with_wsclean_predict(
     }
 
 
+def continuum_power_law_plane(
+    stokes_i: np.ndarray,
+    alpha: np.ndarray,
+    reference_frequency_hz: float,
+    frequency_hz: float,
+) -> np.ndarray:
+    """Return ``I_ref * (nu / nu_ref) ** alpha`` for every pixel, in Jy/pixel.
+
+    Pixels without flux (zero or NaN Stokes I) are zero whatever their alpha,
+    so masked spectral-index maps are accepted. A non-finite alpha on a pixel
+    with flux has no defined spectrum and is rejected.
+    """
+    stokes_i = np.nan_to_num(np.asarray(stokes_i, dtype=float), nan=0.0)
+    alpha = np.asarray(alpha, dtype=float)
+    emission = stokes_i != 0.0
+    if not np.all(np.isfinite(alpha[emission])):
+        raise ValueError(
+            "continuum_i_alpha: the alpha map is not finite on pixels with "
+            "Stokes I flux; the spectrum of those pixels is undefined."
+        )
+    ratio = frequency_hz / reference_frequency_hz
+    return np.where(emission, stokes_i * ratio ** np.where(emission, alpha, 0.0), 0.0)
+
+
+def _read_2d_plane(path: Path) -> Tuple[np.ndarray, fits.Header]:
+    with fits.open(path) as hdul:
+        data = np.asarray(hdul[0].data, dtype=float).squeeze()
+        header = hdul[0].header.copy()
+    if data.ndim != 2:
+        raise ValueError(f"{path} must squeeze to a 2D image; got {data.shape}")
+    return data, header
+
+
 def inject_continuum_i_alpha_with_wsclean_predict(
     ctx,
     entry,
     index: int,
     visibility_path: Path,
     img_config: ImgConfig,
-    product,
+    product=None,
     phase_center: "Optional[SkyCoord]" = None,
     beam: "Optional[GaussianStationBeam]" = None,
 ) -> dict:
     """Inject a continuum I+alpha model using ``wsclean -predict``.
 
-    The CASA Taylor-term images (tt0, tt1) produced for the model are exported to
-    per-channel FITS images following WSClean's ``<prefix>-NNNN-model.fits``
-    convention.  Each channel is computed from the first-order Taylor expansion
-    around the observation reference frequency:
+    Every observed channel gets its own model image following WSClean's
+    ``<prefix>-NNNN-model.fits`` convention, evaluated from the entry's Stokes I
+    and spectral-index maps as an exact power law:
 
-        I(ν) = tt0 + tt1 * (ν - ν0) / ν0
+        I(nu) = I_ref * (nu / nu_ref) ** alpha
 
-    where ν0 is the observation band centre.  ``wsclean -predict`` then fills
-    the MODEL_DATA column of the visibility MS.
+    where ``nu_ref`` is the entry's ``reference_frequency_hz``. The channel
+    planes are computed on the model's own grid and then placed on sky (and
+    regridded if needed, conserving flux); the dimensionless alpha map itself is
+    never regridded. ``wsclean -predict`` then fills the MODEL_DATA column.
 
     When ``beam`` is given, every channel plane is multiplied by the shared
     Gaussian power beam centred on ``phase_center`` (see
-    ``skasim.primary_beam``).
+    ``skasim.primary_beam``). ``product`` is accepted for backward compatibility
+    and is not used.
     """
-    if product.nterms != 2:
-        raise ValueError(
-            "inject_continuum_i_alpha_with_wsclean_predict requires a 2-term "
-            "Taylor product (tt0 and tt1)."
-        )
-
     prefix = f"model_entry_{index + 1:02d}_continuum_predict"
     model_dir = ctx.work_dir / f"{prefix}_models"
     model_dir.mkdir(parents=True, exist_ok=True)
 
-    # Use the intermediate FITS files (4D with degenerate STOKES/FREQ axes) so we
-    # can read tt0/tt1 without requiring a CASA image export step.
-    fits_paths = getattr(product, "intermediates", None)
-    if not fits_paths or len(fits_paths) != 2:
+    stokes_data, header = _read_2d_plane(Path(entry.stokes_i).expanduser())
+    alpha_data, _ = _read_2d_plane(Path(entry.alpha).expanduser())
+    if stokes_data.shape != alpha_data.shape:
         raise ValueError(
-            "continuum_i_alpha product must expose two intermediate FITS paths "
-            "(tt0.fits and tt1.fits)."
+            f"stokes_i and alpha shapes differ: {stokes_data.shape} vs "
+            f"{alpha_data.shape}"
         )
+    reference_hz = float(entry.reference_frequency_hz)
 
-    tt0_fits = fits_paths[0]
-    tt1_fits = fits_paths[1]
+    obs = ctx.config.observation
+    n_channels = obs.n_channels
+    center_hz = obs.frequency_mhz * 1e6
+    bandwidth_hz = obs.bandwidth_mhz * 1e6
+    chan_width_hz = bandwidth_hz / n_channels
+    start_hz = center_hz - bandwidth_hz / 2.0
+    channel_freqs_hz = [start_hz + (i + 0.5) * chan_width_hz for i in range(n_channels)]
 
-    with fits.open(tt0_fits) as hdul0, fits.open(tt1_fits) as hdul1:
-        tt0_data = np.asarray(hdul0[0].data, dtype=float).squeeze()
-        tt1_data = np.asarray(hdul1[0].data, dtype=float).squeeze()
-        header_template = hdul0[0].header.copy()
-
-    if tt0_data.ndim != 2 or tt1_data.ndim != 2:
-        raise ValueError(
-            f"intermediate tt0 and tt1 must squeeze to 2D spatial arrays; "
-            f"got tt0 {tt0_data.shape}, tt1 {tt1_data.shape}"
-        )
-
-    if tt0_data.shape != tt1_data.shape:
-        raise ValueError(
-            f"tt0 and tt1 shapes differ: {tt0_data.shape} vs {tt1_data.shape}"
-        )
-    (tt0_data, tt1_data), header_template, separation, placement = (
-        _prepare_sky_placement(
-            [tt0_data, tt1_data],
-            header_template,
-            phase_center,
-            beam,
-            "continuum_i_alpha",
-        )
+    # The band-centre plane goes first so the placement and beam reports keep
+    # describing the band centre; the channel planes follow.
+    planes = [
+        continuum_power_law_plane(stokes_data, alpha_data, reference_hz, freq_hz)
+        for freq_hz in [center_hz, *channel_freqs_hz]
+    ]
+    planes, header_template, separation, placement = _prepare_sky_placement(
+        planes, header, phase_center, beam, "continuum_i_alpha"
     )
+    centre_plane, channel_planes = planes[0], planes[1:]
 
     # Derive the pixel geometry from the model header so WSClean predict matches.
     cdelt1 = abs(float(header_template.get("CDELT1", 0.0)))
@@ -1198,7 +1218,7 @@ def inject_continuum_i_alpha_with_wsclean_predict(
     pixel_size_deg = 0.5 * (cdelt1 + cdelt2)
     pixel_size_arcsec = pixel_size_deg * 3600.0
 
-    ny, nx = tt0_data.shape
+    ny, nx = centre_plane.shape
     if ny != nx:
         logger.warning(
             "continuum_i_alpha model image is not square ({}×{}); WSClean predict "
@@ -1209,19 +1229,8 @@ def inject_continuum_i_alpha_with_wsclean_predict(
         )
     n_pixels = nx
 
-    obs = ctx.config.observation
-    n_channels = obs.n_channels
-    center_hz = obs.frequency_mhz * 1e6
-    bandwidth_hz = obs.bandwidth_mhz * 1e6
-    chan_width_hz = bandwidth_hz / n_channels
-    start_hz = center_hz - bandwidth_hz / 2.0
-
     model_paths: list[Path] = []
-    for i in range(n_channels):
-        freq_hz = start_hz + (i + 0.5) * chan_width_hz
-        # First-order Taylor expansion around the observation reference.
-        relative = (freq_hz - center_hz) / center_hz
-        plane = tt0_data + tt1_data * relative
+    for i, (freq_hz, plane) in enumerate(zip(channel_freqs_hz, channel_planes)):
         if beam is not None and separation is not None:
             plane = plane * beam.power_response(separation, freq_hz)
 
@@ -1290,7 +1299,9 @@ def inject_continuum_i_alpha_with_wsclean_predict(
         "pixel_size_arcsec": pixel_size_arcsec,
         "n_pixels": n_pixels,
         "wsclean_command": wsclean_command,
-        **_beam_flux_report(tt0_data, separation, beam, center_hz),
+        "spectral_law": "power_law",
+        "reference_frequency_hz": reference_hz,
+        **_beam_flux_report(centre_plane, separation, beam, center_hz),
         **_placement_report(placement),
     }
 
@@ -1301,6 +1312,7 @@ __all__ = [
     "build_wsclean_predict_argv",
     "resolve_wsclean_predict_command",
     "format_wsclean_shift",
+    "continuum_power_law_plane",
     "inject_continuum_i_alpha_with_wsclean_predict",
     "inject_static_stokes_i_with_wsclean_predict",
     "inject_spectral_cube_with_wsclean_predict",

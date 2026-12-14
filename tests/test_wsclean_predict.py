@@ -1,6 +1,7 @@
 """Unit tests for the WSClean -predict spectral-cube injection path."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import astropy.units as u
 import numpy as np
@@ -765,3 +766,146 @@ def test_line_flux_report_falls_back_to_jy_mhz():
     assert report["line_flux_unit"] == "Jy MHz"
     assert report["intrinsic_line_flux"] == pytest.approx(16 * 0.5)
     assert report["rest_frequency_hz"] is None
+
+
+# ---------------------------------------------------------------------------
+# continuum I + alpha: per-channel power law
+# ---------------------------------------------------------------------------
+
+
+def test_continuum_power_law_plane_is_exact_power_law():
+    """Each pixel follows I_ref (nu/nu_ref)^alpha, not a linear Taylor term."""
+    from skasim.loaders.wsclean_predict import continuum_power_law_plane
+
+    stokes = np.array([[1.0, 2.0], [-0.5, 0.0]])
+    alpha = np.array([[-0.7, 0.5], [-0.7, np.nan]])
+
+    plane = continuum_power_law_plane(stokes, alpha, 1.0e9, 1.3e9)
+
+    expected = stokes * 1.3 ** np.nan_to_num(alpha)
+    assert np.allclose(plane, expected)
+    assert plane[1, 1] == 0.0  # empty pixel with a masked alpha stays empty
+
+
+def test_continuum_power_law_plane_rejects_undefined_alpha_on_emission():
+    """A non-finite alpha where there is flux has no defined spectrum."""
+    from skasim.loaders.wsclean_predict import continuum_power_law_plane
+
+    with pytest.raises(ValueError, match="alpha"):
+        continuum_power_law_plane(np.array([[1.0]]), np.array([[np.nan]]), 1.0e9, 1.2e9)
+
+
+def _continuum_inputs(tmp_path, header, shape, alpha_value, ref_hz):
+    """Write a Stokes I disc and a constant alpha map (NaN off the disc)."""
+    yy, xx = np.mgrid[: shape[0], : shape[1]]
+    disc = (np.hypot(yy - shape[0] / 2, xx - shape[1] / 2) < shape[0] / 6).astype(float)
+    stokes = 1e-3 * disc
+    alpha = np.where(disc > 0, alpha_value, np.nan)
+    hdr = header.copy()
+    hdr["BUNIT"] = "Jy/pixel"
+    stokes_path = tmp_path / "disc_i.fits"
+    alpha_path = tmp_path / "disc_alpha.fits"
+    fits.writeto(stokes_path, stokes, hdr)
+    hdr["BUNIT"] = ""
+    fits.writeto(alpha_path, alpha, hdr)
+    entry = SimpleNamespace(
+        type="continuum_i_alpha",
+        stokes_i=str(stokes_path),
+        alpha=str(alpha_path),
+        reference_frequency_hz=ref_hz,
+    )
+    return entry, stokes
+
+
+def _continuum_ctx(tmp_path, centre_mhz, bandwidth_mhz, n_channels):
+    obs = SimpleNamespace(
+        frequency_mhz=centre_mhz, bandwidth_mhz=bandwidth_mhz, n_channels=n_channels
+    )
+    return SimpleNamespace(work_dir=tmp_path, config=SimpleNamespace(observation=obs))
+
+
+def _channel_freqs_hz(centre_mhz, bandwidth_mhz, n_channels):
+    width = bandwidth_mhz / n_channels
+    start = centre_mhz - bandwidth_mhz / 2
+    return np.array([(start + (i + 0.5) * width) * 1e6 for i in range(n_channels)])
+
+
+def _written_planes(tmp_path):
+    paths = sorted(tmp_path.rglob("*-model.fits"))
+    return [fits.getdata(p).squeeze() for p in paths], [
+        fits.getheader(p)["CRVAL3"] for p in paths
+    ]
+
+
+@pytest.mark.parametrize("alpha_value", [-0.7, 0.5])
+def test_continuum_i_alpha_channels_follow_the_power_law(
+    tmp_path, monkeypatch, alpha_value
+):
+    """Directly placed channels equal I_ref (nu/nu_ref)^alpha pixel by pixel.
+
+    The band spans +-30 % and the model reference differs from the band centre,
+    where a first-order Taylor expansion is off by about 5 %.
+    """
+    from skasim.loaders.wsclean_predict import (
+        inject_continuum_i_alpha_with_wsclean_predict,
+    )
+
+    monkeypatch.setattr(
+        "skasim.loaders.wsclean_predict.run_wsclean_predict", lambda **kwargs: None
+    )
+    header = _sin_header(64, 1e-3, (PHASE_CENTRE.ra.deg, PHASE_CENTRE.dec.deg))
+    ref_hz = 1.2e9
+    entry, stokes = _continuum_inputs(tmp_path, header, (64, 64), alpha_value, ref_hz)
+    ctx = _continuum_ctx(tmp_path, 1000.0, 600.0, 6)
+
+    report = inject_continuum_i_alpha_with_wsclean_predict(
+        ctx,
+        entry,
+        0,
+        tmp_path / "vis.MS",
+        ImgConfig(pixels=64, imager="wsclean"),
+        product=None,
+        phase_center=PHASE_CENTRE,
+    )
+
+    planes, freqs = _written_planes(tmp_path)
+    expected_freqs = _channel_freqs_hz(1000.0, 600.0, 6)
+    assert np.allclose(freqs, expected_freqs)
+    assert report["resampled"] is False
+    for plane, freq in zip(planes, expected_freqs):
+        assert np.allclose(plane, stokes * (freq / ref_hz) ** alpha_value)
+    assert report["spectral_law"] == "power_law"
+
+
+def test_continuum_i_alpha_regridded_channels_conserve_power_law_flux(
+    tmp_path, monkeypatch
+):
+    """When regridding is needed, each channel keeps its power-law flux."""
+    from skasim.loaders.wsclean_predict import (
+        inject_continuum_i_alpha_with_wsclean_predict,
+    )
+
+    monkeypatch.setattr(
+        "skasim.loaders.wsclean_predict.run_wsclean_predict", lambda **kwargs: None
+    )
+    target = PHASE_CENTRE.spherical_offsets_by(0.05 * u.deg, 0.0 * u.deg)
+    header = _sin_header(64, 1e-3, (target.ra.deg, target.dec.deg), projection="TAN")
+    ref_hz = 1.0e9
+    entry, stokes = _continuum_inputs(tmp_path, header, (64, 64), -0.7, ref_hz)
+    ctx = _continuum_ctx(tmp_path, 1000.0, 600.0, 4)
+
+    report = inject_continuum_i_alpha_with_wsclean_predict(
+        ctx,
+        entry,
+        0,
+        tmp_path / "vis.MS",
+        ImgConfig(pixels=64, imager="wsclean"),
+        product=None,
+        phase_center=PHASE_CENTRE,
+    )
+
+    assert report["resampled"] is True
+    planes, freqs = _written_planes(tmp_path)
+    for plane, freq in zip(planes, freqs):
+        expected = stokes.sum() * (freq / ref_hz) ** -0.7
+        assert plane.sum() == pytest.approx(expected, rel=1e-3)

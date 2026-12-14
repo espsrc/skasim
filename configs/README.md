@@ -10,7 +10,7 @@ The quick FITS configs use
 That is a numbered WSClean per-channel model FITS, not the
 `CY4223_L_004_20180322_avg_target_3C320_vla_loop_01-MFS-model.fits` product.
 The generated flat-alpha map turns that one Stokes-I model plane into a
-two-term CASA Taylor model for injection.
+continuum I+alpha model.
 
 ## Run all demos
 

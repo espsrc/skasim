@@ -2001,3 +2001,32 @@ def test_inject_image_models_forwards_beam_and_phase_center_to_cubes(
     inject_image_models(ctx, Path("fake.ms"), phase_center=centre, beam=beam)
 
     assert seen == {"phase_center": centre, "beam": beam}
+
+
+@pytest.mark.parametrize(
+    "backend, spectrum",
+    [("wsclean_predict", "power-law"), ("casa_ft", "linear Taylor")],
+)
+def test_weblog_names_the_continuum_spectral_law(tmp_path, backend, spectrum):
+    """The weblog says how each continuum I+alpha entry's spectrum is evaluated."""
+    from skasim.weblog import _sky_model_summary
+
+    stokes_i, alpha = _write_model_pair(tmp_path, shape=(32, 32))
+    cfg = SimConfig(
+        models=[
+            {
+                "type": "continuum_i_alpha",
+                "stokes_i": str(stokes_i),
+                "alpha": str(alpha),
+                "reference_frequency_hz": 1.4e9,
+                "injection_backend": backend,
+            }
+        ]
+    )
+    manifest = RunManifest(
+        run_id="r", started_at=datetime.now(timezone.utc), config=cfg
+    )
+
+    entry = _sky_model_summary(manifest)[0]
+    assert spectrum in entry["spectrum"]
+    assert entry["ref_freq_hz"] == 1.4e9
