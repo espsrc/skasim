@@ -249,10 +249,9 @@ Example (JSON config):
      }
    ]
 
-.. warning::
-   The schema also accepts ``stokes_q``, ``stokes_u`` and ``stokes_v`` paths,
-   but this implementation injects **Stokes I only**. Q/U/V planes are not yet
-   validated or predicted; do not rely on them for polarized simulations.
+.. note::
+   Only **Stokes I** is injected. ``stokes_q``, ``stokes_u`` and ``stokes_v``
+   are reserved: a config that sets any of them is rejected.
 
 .. _combining-models:
 

@@ -110,9 +110,7 @@ def primary_model_fits_path(entry: ModelEntry) -> Path | None:
     if isinstance(entry, ContinuumIAlphaModelEntry):
         return Path(entry.stokes_i).expanduser().resolve()
     if isinstance(entry, StaticStokesMapsModelEntry):
-        for value in (entry.stokes_i, entry.stokes_q, entry.stokes_u, entry.stokes_v):
-            if value:
-                return Path(value).expanduser().resolve()
+        return Path(entry.stokes_i).expanduser().resolve()
     if isinstance(entry, SpectralCubeModelEntry):
         return Path(entry.cube).expanduser().resolve()
     return None

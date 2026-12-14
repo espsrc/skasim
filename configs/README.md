@@ -105,20 +105,17 @@ weblog model preview.
 
 ### `static_stokes_maps`
 
-This schema accepts one or more FITS Stokes maps:
+A Stokes I FITS map, injected with WSClean predict:
 
 ```json
 {
   "type": "static_stokes_maps",
-  "stokes_i": "path/to/i.fits",
-  "stokes_q": "path/to/q.fits",
-  "stokes_u": "path/to/u.fits",
-  "stokes_v": "path/to/v.fits"
+  "stokes_i": "path/to/i.fits"
 }
 ```
 
-The schema is present, but backend injection is still reserved for the next
-implementation phase.
+Only Stokes I is injected; `stokes_q`, `stokes_u` and `stokes_v` are reserved
+and rejected if set.
 
 ## Long CASA Taylor-Term Examples
 

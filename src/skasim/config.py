@@ -206,7 +206,11 @@ class SpectralCubeModelEntry(BaseModel):
 
 
 class StaticStokesMapsModelEntry(BaseModel):
-    """Static Stokes map set. Currently Stokes I only via wsclean_predict."""
+    """Static Stokes map set. Stokes I only, injected with wsclean_predict.
+
+    ``stokes_q``/``stokes_u``/``stokes_v`` are reserved for polarised injection;
+    they accept null so older configs load, and any path is rejected.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -216,12 +220,20 @@ class StaticStokesMapsModelEntry(BaseModel):
     stokes_u: Optional[str] = None
     stokes_v: Optional[str] = None
 
-    @field_validator("stokes_i", "stokes_q", "stokes_u", "stokes_v")
+    @field_validator("stokes_i")
     @classmethod
-    def _path_exists(cls, value: Optional[str]) -> Optional[str]:
-        if value is None:
-            return value
+    def _path_exists(cls, value: str) -> str:
         return _require_existing_path(value)
+
+    @field_validator("stokes_q", "stokes_u", "stokes_v")
+    @classmethod
+    def _reject_polarisation_maps(cls, value: Optional[str], info) -> None:
+        if value is not None:
+            raise ValueError(
+                f"{info.field_name} is not supported: static_stokes_maps injects "
+                "Stokes I only. Remove the Q/U/V maps."
+            )
+        return None
 
     @model_validator(mode="after")
     def _stokes_i_required(self):

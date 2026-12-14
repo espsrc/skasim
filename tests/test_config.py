@@ -872,3 +872,42 @@ def test_sim_config_rejects_unparseable_center(center):
 def test_sim_config_keeps_valid_center_verbatim():
     """A valid centre is stored exactly as given."""
     assert SimConfig(center="10:01:35.1 02:41:41").center == "10:01:35.1 02:41:41"
+
+
+@pytest.mark.parametrize("field", ["stokes_q", "stokes_u", "stokes_v"])
+def test_static_stokes_maps_rejects_polarisation_maps(tmp_path, field):
+    """Only Stokes I is injected, so Q/U/V maps fail instead of being ignored."""
+    i_map = tmp_path / "i.fits"
+    pol_map = tmp_path / "pol.fits"
+    i_map.write_text("")
+    pol_map.write_text("")
+
+    with pytest.raises(ValidationError, match=f"{field}.*Stokes I only"):
+        SimConfig(
+            models=[
+                {
+                    "type": "static_stokes_maps",
+                    "stokes_i": str(i_map),
+                    field: str(pol_map),
+                }
+            ]
+        )
+
+
+def test_static_stokes_maps_accepts_null_polarisation_maps(tmp_path):
+    """Configs with explicit null Q/U/V still load."""
+    i_map = tmp_path / "i.fits"
+    i_map.write_text("")
+
+    cfg = SimConfig(
+        models=[
+            {
+                "type": "static_stokes_maps",
+                "stokes_i": str(i_map),
+                "stokes_q": None,
+                "stokes_u": None,
+                "stokes_v": None,
+            }
+        ]
+    )
+    assert cfg.models[0].stokes_i == str(i_map)
