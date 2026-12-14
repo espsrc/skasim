@@ -1,4 +1,4 @@
-"""Minimal tests of SEFD-based noise injection (experimental feature).
+"""Minimal tests of SEFD-based noise injection.
 
 The measurement set is replaced by an in-memory stand-in for a casacore table,
 so these tests run without python-casacore. They check the radiometer equation,

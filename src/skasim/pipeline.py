@@ -1036,10 +1036,6 @@ def _run_noise_injection(
 ) -> None:
     """Inject realistic per-baseline thermal noise into the visibility MS."""
     config = ctx.config
-    logger.warning(
-        "Noise injection is experimental: the SEFD table is user-supplied and "
-        "not validated against the telescope, and the feature will move to Karabo"
-    )
     ctx.add_milestone("noise_injection_started", "started")
     t0 = time.time()
     try:
@@ -1072,7 +1068,6 @@ def _run_noise_injection(
             "completed",
             elapsed_s=time.time() - t0,
             details={
-                "experimental": True,
                 "sefd_file": str(sefd_path),
                 "eta_c": config.noise_injection.eta_c,
                 "delta_nu_hz": delta_nu_hz,

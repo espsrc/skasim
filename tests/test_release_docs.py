@@ -125,17 +125,19 @@ def test_python_floor_is_declared_consistently():
     assert "3.10" not in readme.replace("wsclean-3.10", "")
 
 
-def test_noise_injection_is_documented_as_experimental():
-    """The guide marks SEFD noise injection experimental for 1.0.
+def test_noise_injection_documents_its_limits_without_experimental_label():
+    """SEFD noise injection is a supported feature with stated limits.
 
-    It states that users supply the SEFD tables and that the feature will be
-    contributed to Karabo; the README feature list says the same.
+    The guide states that users supply the SEFD tables and that the feature will
+    be contributed to Karabo; neither the guide nor the README calls it
+    experimental.
     """
     guide = (REPO_ROOT / "docs/guide.rst").read_text(encoding="utf-8")
     section = guide.split(".. _sefd-noise-injection:")[1].split("Multi-Imaging Runs")[0]
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
 
-    assert "Experimental in skasim 1.0" in section
+    assert "experimental" not in section.lower()
     assert "You supply the SEFD tables" in section
     assert "contributed to" in section and "Karabo" in section
-    assert "noise injection (experimental)" in readme
+    assert "noise injection (experimental)" not in readme.lower()
+    assert "SEFD-based noise injection" in readme

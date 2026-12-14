@@ -83,8 +83,8 @@ Top-level run settings:
 - ``use_gpus`` (bool, CLI ``--use-gpus``): Run the OSKAR simulation on GPUs.
   Off by default; GPU execution has not been validated, and the weblog flags
   runs that use it.
-- ``noise_injection`` (:class:`~skasim.config.NoiseInjectionConfig`,
-  experimental): Per-baseline thermal noise from per-antenna SEFDs, added after
+- ``noise_injection`` (:class:`~skasim.config.NoiseInjectionConfig`):
+  Per-baseline thermal noise from per-antenna SEFDs, added after
   the simulation. See :ref:`sefd-noise-injection`.
 - ``uv_coverage`` (bool): Whether to run ``shadeMS`` and produce a UV-coverage plot.
 - ``shadems_command`` (str): Command used for ``shadeMS`` (default: ``shadems``).
@@ -392,30 +392,22 @@ legacy CLI flags::
 
 .. _sefd-noise-injection:
 
-SEFD-Based Noise Injection (Experimental)
------------------------------------------
+SEFD-Based Noise Injection
+--------------------------
 
-.. warning::
-   **Experimental in skasim 1.0.** SEFD-based noise injection is not part of
-   the validated 1.0 feature set:
-
+.. note::
    - **You supply the SEFD tables.** skasim does not ship SEFD data in the
      wheel or the Docker image, and does not check that a table matches the
      telescope, band or array layout you simulate. The tables in ``data/sefd/``
      of the repository are unvalidated examples; check the values against the
      current telescope specifications before relying on them.
-   - **It is only unit-tested.** The tests check the radiometer equation, the
-     injected noise level and the ``WEIGHT``/``SIGMA`` rewrite on an in-memory
-     stand-in for the measurement set. Injection into a real measurement set
-     and the resulting image noise have not been verified.
+   - **It is verified end to end.** Unit tests check the radiometer equation,
+     the injected noise level and the ``WEIGHT``/``SIGMA`` rewrite; the
+     ``catalogue_noise`` case of the validation suite compares the image noise
+     of a real run with the radiometer-equation prediction.
    - **It will move to Karabo.** The implementation will be contributed to
      Karabo, and skasim will then use it from there. Expect the
      ``noise_injection`` block to change or be removed when that happens.
-
-   For noise that is part of the validated pipeline, use OSKAR's station-noise
-   model (``rms`` / ``noise_rms_start``). Each run with noise injection
-   enabled logs a warning and records ``experimental: true`` in the
-   ``noise_injection_completed`` milestone.
 
 **How it works.**
 

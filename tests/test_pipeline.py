@@ -2072,4 +2072,4 @@ def test_noise_injection_draws_from_the_run_seed(tmp_path, monkeypatch):
         m for m in ctx.manifest.milestones if m.name == "noise_injection_completed"
     )
     assert done.details["seed"] == 5
-    assert done.details["experimental"] is True
+    assert "experimental" not in done.details
