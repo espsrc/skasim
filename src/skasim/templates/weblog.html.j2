@@ -251,6 +251,9 @@
         {% if observation_summary.start_time_utc %}
         <tr><th>Observation Start</th><td>{{ observation_summary.start_time_utc }} UTC</td></tr>
         {% endif %}
+        {% if observation_summary.transit_time_utc %}
+        <tr><th>Transit</th><td>{{ observation_summary.transit_time_utc }} UTC (track centred on it)</td></tr>
+        {% endif %}
         {% if observation_summary.n_timesteps %}
         <tr><th>Timesteps</th><td>{{ observation_summary.n_timesteps }}</td></tr>
         {% endif %}

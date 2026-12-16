@@ -168,9 +168,13 @@ def test_build_observation_centres_the_channel_grid_and_records_band_edges(
     assert milestone.details["max_frequency_mhz"] == pytest.approx(1712.0)
     assert milestone.details["first_channel_centre_mhz"] == pytest.approx(909.5)
     assert milestone.details["last_channel_centre_mhz"] == pytest.approx(1658.5)
-    assert captured["start_date_and_time"] == datetime(2026, 1, 1, tzinfo=timezone.utc)
-    assert milestone.details["start_time_utc"] == "2026-01-01 00:00:00"
-    assert milestone.details["start_time_source"] == "culmination_today"
+    # the default 600 s track is centred on the culmination at 00:00
+    assert captured["start_date_and_time"] == datetime(
+        2025, 12, 31, 23, 55, tzinfo=timezone.utc
+    )
+    assert milestone.details["start_time_utc"] == "2025-12-31 23:55:00"
+    assert milestone.details["transit_time_utc"] == "2026-01-01 00:00:00"
+    assert milestone.details["start_time_source"] == "transit_centred"
     # no sky_center passed: it defaults to the effective centre, so no drift.
     assert milestone.details["sky_model_center_ra_deg"] == pytest.approx(0.0)
 
@@ -211,6 +215,7 @@ def test_build_observation_uses_configured_start_time(tmp_path, monkeypatch):
     assert captured["start_date_and_time"].isot == "2026-03-01T12:30:00.000"
     assert milestone.details["start_time_utc"] == "2026-03-01 12:30:00"
     assert milestone.details["start_time_source"] == "config"
+    assert milestone.details["transit_time_utc"] is None
 
 
 def test_build_observation_records_sky_model_centre_drift(tmp_path, monkeypatch):

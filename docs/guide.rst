@@ -115,11 +115,13 @@ Observation parameters passed to Karabo:
   0 MHz.
 - ``observation_time_s`` (int, default 600): Total observing duration in seconds.
 - ``start_time`` (Optional[datetime]): Observation start time in UTC (a value
-  with a timezone offset is converted to UTC). When omitted, the observation
-  starts when the phase centre culminates on the day of the run, so runs on
-  different days have different timestamps. The ``observation_configured``
-  milestone records the start time and ``start_time_source``
-  (``config`` or ``culmination_today``).
+  with a timezone offset is converted to UTC). When omitted, the track is
+  centred on the phase centre's culmination on the day of the run (it starts
+  ``observation_time_s / 2`` before transit), so the hour-angle range is
+  symmetric about transit; runs on different days have different timestamps
+  but the same hour-angle coverage. The ``observation_configured`` milestone
+  records the start time, ``start_time_source`` (``config`` or
+  ``transit_centred``) and, for a centred track, ``transit_time_utc``.
 - ``phase_center_ra_deg`` / ``phase_center_dec_deg``: no longer supported. Set
   the phase centre with the top-level ``center`` field. A config that sets
   them to a value is rejected; ``null`` values are ignored.

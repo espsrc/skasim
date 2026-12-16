@@ -867,15 +867,22 @@ def build_observation(
     start_freq = band_low + delta_freq / 2
     last_centre = start_freq + (n_channels - 1) * delta_freq
 
+    transit_time_utc = None
     if obs.start_time is not None:
         obs_time = Time(obs.start_time, scale="utc")
         start_time_source = "config"
     else:
-        # culmination of the phase centre on today's date
-        obs_time = source_ref_get_best_observation_time(center, telescope)
-        start_time_source = "culmination_today"
+        # centre the track on today's culmination of the phase centre, so the
+        # hour-angle range is symmetric about transit
+        transit = source_ref_get_best_observation_time(center, telescope)
+        obs_time = transit - timedelta(seconds=seconds / 2)
+        transit_time_utc = transit.strftime("%Y-%m-%d %H:%M:%S")
+        start_time_source = "transit_centred"
     start_time_utc = obs_time.strftime("%Y-%m-%d %H:%M:%S")
-    logger.info(f"Observation start: {start_time_utc} UTC ({start_time_source})")
+    logger.info(
+        f"Observation start: {start_time_utc} UTC ({start_time_source}"
+        + (f", transit {transit_time_utc} UTC)" if transit_time_utc else ")")
+    )
     n_timesteps = max(1, int(seconds / 7.997))
 
     observation = observation_module.Observation(
@@ -904,6 +911,7 @@ def build_observation(
             "observation_time_s": seconds,
             "start_time_utc": start_time_utc,
             "start_time_source": start_time_source,
+            "transit_time_utc": transit_time_utc,
             "n_timesteps": n_timesteps,
             "phase_center_ra_deg": center.ra.to(u.deg).value,
             "phase_center_dec_deg": center.dec.to(u.deg).value,
