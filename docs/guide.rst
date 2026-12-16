@@ -532,7 +532,11 @@ validated:
 - ``ska-mid-aastar-band1-sefd.json``, ``ska-mid-aastar-band2-sefd.json``,
   ``ska-mid-aastar-band5a-sefd.json``, ``ska-mid-aastar-band5b-sefd.json``:
   SKA-Mid AA*, 144 dishes.
-- ``ska-low-aastar-200mhz-300mhzbw-sefd.json``: SKA-Low AA*, 307 stations.
+- ``ska-low-aastar-200mhz-75mhzbw-sefd.json``,
+  ``ska-low-aastar-200mhz-300mhzbw-sefd.json``: SKA-Low AA*, 307 stations,
+  centred on 200 MHz for 75 MHz and 300 MHz of bandwidth. The sky dominates
+  the SKA-Low system temperature, so the effective SEFD depends on the band:
+  use the table that matches the observed bandwidth.
 - ``meerkat-sefd-Lband.json``: MeerKAT L-band, 64 dishes.
 - ``vla-sefd-Lband.json``: VLA L-band, 27 antennas.
 - ``emerlin-sefd.json``: e-MERLIN, 7 antennas.
