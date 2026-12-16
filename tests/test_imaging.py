@@ -383,6 +383,27 @@ def test_build_wsclean_argv_local_rms_is_opt_in():
     assert "-local-rms" in argv
 
 
+@pytest.mark.parametrize(("clean_iterations", "skip_model"), [(0, True), (500, False)])
+def test_build_wsclean_argv_skips_model_column_for_dirty_imaging(
+    clean_iterations, skip_model
+):
+    """Without cleaning WSClean does not write a MODEL_DATA column into the MS."""
+    config = SimConfig(
+        imaging=[ImgConfig(imager="wsclean", clean_iterations=clean_iterations)]
+    )
+
+    argv = build_wsclean_argv(
+        img_config=config.imaging[0],
+        visibility_path=Path("visibilities.MS"),
+        fov=0.2 * u.deg,
+        output_prefix="run-dirty",
+        n_channels=1,
+    )
+
+    assert ("-no-update-model-required" in argv) is skip_model
+    assert argv[-1] == "visibilities.MS"
+
+
 def test_build_wsclean_argv_respects_img_config_overrides():
     """ImgConfig wsclean fields override the skasim defaults."""
     config = SimConfig(

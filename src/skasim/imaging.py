@@ -223,6 +223,10 @@ def build_wsclean_argv(
         argv += ["-padding", str(img_config.padding)]
     if img_config.threads is not None:
         argv += ["-j", str(img_config.threads)]
+    # without cleaning nothing reads MODEL_DATA, and WSClean would otherwise
+    # add it to the MS (as large as DATA)
+    if img_config.clean_iterations == 0:
+        argv.append("-no-update-model-required")
 
     argv.append(str(visibility_path))
     return argv

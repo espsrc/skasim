@@ -142,6 +142,8 @@ Imaging parameters for one pass:
 - ``wsclean_command`` (str, default ``"wsclean"``): Command prefix for WSClean.
   This can include extra native flags such as ``"wsclean -pol V"``.
 - ``clean_iterations`` (int, default 5000): CLEAN iteration limit for WSClean.
+  With ``0`` (dirty imaging only) skasim passes ``-no-update-model-required``,
+  so WSClean does not add a ``MODEL_DATA`` column to the Measurement Set.
 
 WSClean-only flags (ignored for ``oskar-dirty``):
 
